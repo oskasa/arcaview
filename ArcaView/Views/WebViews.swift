@@ -27,18 +27,67 @@ struct WebSheet: View {
 struct BrowserView: UIViewRepresentable {
     let url: URL
 
+    func makeCoordinator() -> WebUIDelegate { WebUIDelegate() }
+
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
         config.applicationNameForUserAgent = Arca.applicationNameForUserAgent
         config.allowsInlineMediaPlayback = true
+        config.preferences.javaScriptCanOpenWindowsAutomatically = true
         let web = WKWebView(frame: .zero, configuration: config)
         web.allowsBackForwardNavigationGestures = true
+        web.uiDelegate = context.coordinator
         web.load(URLRequest(url: url))
         return web
     }
 
     func updateUIView(_ uiView: WKWebView, context: Context) {}
+}
+
+/// 새 창(target=_blank, window.open)과 alert/confirm/prompt 처리.
+/// 이게 없으면 WKWebView는 로그인 오류 안내나 확인 창을 조용히 무시해요.
+final class WebUIDelegate: NSObject, WKUIDelegate {
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if action.targetFrame == nil, let url = action.request.url {
+            webView.load(URLRequest(url: url))
+        }
+        return nil
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
+        let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "확인", style: .default) { _ in completionHandler() })
+        guard present(alert, from: webView) else { return completionHandler() }
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+        let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "취소", style: .cancel) { _ in completionHandler(false) })
+        alert.addAction(UIAlertAction(title: "확인", style: .default) { _ in completionHandler(true) })
+        guard present(alert, from: webView) else { return completionHandler(false) }
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String,
+                 defaultText: String?, initiatedByFrame frame: WKFrameInfo,
+                 completionHandler: @escaping (String?) -> Void) {
+        let alert = UIAlertController(title: nil, message: prompt, preferredStyle: .alert)
+        alert.addTextField { $0.text = defaultText }
+        alert.addAction(UIAlertAction(title: "취소", style: .cancel) { _ in completionHandler(nil) })
+        alert.addAction(UIAlertAction(title: "확인", style: .default) { _ in completionHandler(alert.textFields?.first?.text) })
+        guard present(alert, from: webView) else { return completionHandler(nil) }
+    }
+
+    private func present(_ alert: UIAlertController, from view: UIView) -> Bool {
+        var vc = view.window?.rootViewController
+        while let next = vc?.presentedViewController { vc = next }
+        guard let vc else { return false }
+        vc.present(alert, animated: true)
+        return true
+    }
 }
 
 struct SafariView: UIViewControllerRepresentable {
