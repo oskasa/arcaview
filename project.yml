@@ -1,0 +1,39 @@
+name: ArcaView
+options:
+  bundleIdPrefix: com.arcaview
+  deploymentTarget:
+    iOS: "16.0"
+packages:
+  SwiftSoup:
+    url: https://github.com/scinfu/SwiftSoup
+    from: 2.7.0
+targets:
+  ArcaView:
+    type: application
+    platform: iOS
+    sources: [ArcaView]
+    dependencies:
+      - package: SwiftSoup
+    scheme: {}
+    info:
+      path: ArcaView/Info.plist
+      properties:
+        CFBundleDisplayName: 아카뷰
+        CFBundleShortVersionString: "0.1.0"
+        CFBundleVersion: "1"
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        NSPhotoLibraryAddUsageDescription: 짤을 사진 앱에 저장할 때 사용해요.
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.arcaview.app
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_VERSION: "5.0"
+        CODE_SIGNING_ALLOWED: "NO"
+        CODE_SIGNING_REQUIRED: "NO"
+        CODE_SIGN_IDENTITY: ""
