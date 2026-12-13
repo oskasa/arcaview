@@ -1,26 +1,14 @@
 import Foundation
 
 enum ArticleTemplate {
-    static func render(_ d: PostDetail, fontSize: Double) -> String {
+    static func render(_ d: PostDetail, fontSize: Double, loadingMore: Bool = false) -> String {
         var meta: [String] = []
         if !d.author.isEmpty { meta.append("<b>\(esc(d.author))</b>") }
         if d.date != nil { meta.append(esc(Arca.fullTime(d.date))) }
         if let v = d.views, !v.isEmpty { meta.append("조회 \(esc(v))") }
         if let r = d.rate, !r.isEmpty { meta.append("추천 \(esc(r))") }
 
-        let comments = d.comments.map { c -> String in
-            let pad = min(c.depth, 5) * 14
-            var body = c.text.isEmpty ? "" : "<div class=\"ctext\">\(esc(c.text).replacingOccurrences(of: "\n", with: "<br>"))</div>"
-            if let e = c.emoticon {
-                body += "<img class=\"emoticon\" src=\"\(esc(e.absoluteString))\">"
-            }
-            return """
-            <div class="comment\(c.depth > 0 ? " reply" : "")" style="margin-left:\(pad)px">
-              <div class="cmeta"><b>\(esc(c.author))</b> <span>\(esc(Arca.relativeTime(c.date, fallback: "")))</span></div>
-              \(body)
-            </div>
-            """
-        }.joined()
+        let comments = commentsHTML(d, loadingMore: loadingMore)
 
         return """
         <!DOCTYPE html>
@@ -50,7 +38,10 @@ enum ArticleTemplate {
         .chead { font-weight:700; padding:12px 0 4px; border-top:6px solid var(--card); margin:0 -16px; padding-left:16px; }
         .comment { padding:10px 0; border-bottom:1px solid var(--line); font-size:.92em; }
         .comment.reply { border-left:2px solid var(--line); padding-left:10px; }
-        .cmeta { font-size:.82em; color:var(--sub); margin-bottom:3px; }
+        .cmeta { font-size:.82em; color:var(--sub); margin-bottom:3px; display:flex; align-items:center; gap:6px; }
+        .avatar { width:22px; height:22px; border-radius:50%; object-fit:cover; background:var(--card); }
+        .emos { display:flex; flex-wrap:wrap; gap:4px; }
+        .loading { color:var(--sub); padding:14px 0; text-align:center; font-size:.85em; }
         .cmeta b { color:var(--fg); font-weight:600; }
         .emoticon { max-width:100px; max-height:100px; display:block; margin-top:4px; }
         .empty { color:var(--sub); padding:16px 0; text-align:center; }
@@ -60,7 +51,7 @@ enum ArticleTemplate {
         <div class="meta">\(meta.map { "<span>\($0)</span>" }.joined())</div>
         <div class="body">\(d.bodyHTML)</div>
         <div class="chead">댓글 \(esc(d.commentCount ?? String(d.comments.count)))</div>
-        \(comments.isEmpty ? "<div class=\"empty\">아직 댓글이 없어요</div>" : comments)
+        <div id="comments">\(comments)</div>
         <script>
         document.querySelectorAll('.body video').forEach(function(v){ v.setAttribute('playsinline',''); v.muted = v.muted || v.hasAttribute('autoplay'); });
         document.addEventListener('click', function(e){
@@ -75,6 +66,40 @@ enum ArticleTemplate {
         </script>
         </body></html>
         """
+    }
+
+    static func commentsHTML(_ d: PostDetail, loadingMore: Bool) -> String {
+        var html = ""
+        if loadingMore {
+            html += "<div class=\"loading\">이전 댓글 불러오는 중… (\(d.commentPages)페이지)</div>"
+        }
+        for c in d.comments {
+            let pad = min(c.depth, 5) * 14
+            var body = c.text.isEmpty ? "" : "<div class=\"ctext\">\(esc(c.text).replacingOccurrences(of: "\n", with: "<br>"))</div>"
+            if !c.emoticons.isEmpty {
+                body += "<div class=\"emos\">" + c.emoticons.map {
+                    "<img class=\"emoticon\" loading=\"lazy\" src=\"\(esc($0.absoluteString))\">"
+                }.joined() + "</div>"
+            }
+            let avatar = c.avatar.map { "<img class=\"avatar\" loading=\"lazy\" src=\"\(esc($0.absoluteString))\">" } ?? ""
+            html += """
+            <div class="comment\(c.depth > 0 ? " reply" : "")" style="margin-left:\(pad)px">
+              <div class="cmeta">\(avatar)<b>\(esc(c.author))</b><span>\(esc(Arca.relativeTime(c.date, fallback: "")))</span></div>
+              \(body)
+            </div>
+            """
+        }
+        if d.comments.isEmpty && !loadingMore {
+            html += "<div class=\"empty\">아직 댓글이 없어요</div>"
+        }
+        return html
+    }
+
+    /// 문자열을 JS 문자열 리터럴로
+    static func jsString(_ s: String) -> String {
+        let data = (try? JSONSerialization.data(withJSONObject: [s])) ?? Data("[\"\"]".utf8)
+        let arr = String(decoding: data, as: UTF8.self)
+        return String(arr.dropFirst().dropLast())
     }
 
     static func esc(_ s: String) -> String {

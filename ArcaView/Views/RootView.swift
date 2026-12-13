@@ -1,59 +1,142 @@
 import SwiftUI
 
-struct RootView: View {
+/// 아래 탭 4개: 홈 / 채널 / 알림 / 보관함
+struct MainTabView: View {
+    var body: some View {
+        TabView {
+            TabRoot { HomeView() }
+                .tabItem { Label("홈", systemImage: "house.fill") }
+            TabRoot { ChannelsView() }
+                .tabItem { Label("채널", systemImage: "square.grid.2x2.fill") }
+            TabRoot {
+                LinkListView(title: "알림", url: Arca.notificationURL,
+                             emptyText: "새 알림이 없어요", needsLogin: true)
+            }
+            .tabItem { Label("알림", systemImage: "bell.fill") }
+            TabRoot { LibraryView() }
+                .tabItem { Label("보관함", systemImage: "tray.full.fill") }
+        }
+    }
+}
+
+/// 탭마다 따로 쌓이는 화면 스택
+struct TabRoot<Content: View>: View {
     @EnvironmentObject private var store: AppStore
-    @EnvironmentObject private var router: Router
-    @State private var showAdd = false
-    @State private var showSettings = false
+    @StateObject private var router = Router()
+    private let content: () -> Content
+
+    init(@ViewBuilder content: @escaping () -> Content) {
+        self.content = content
+    }
 
     var body: some View {
         NavigationStack(path: $router.path) {
-            List {
-                Section {
-                    ForEach(store.favorites) { ch in
-                        NavigationLink(value: Route.channel(ch)) {
-                            HStack(spacing: 12) {
-                                Text(String(ch.name.prefix(1)))
-                                    .font(.headline)
-                                    .foregroundStyle(.white)
-                                    .frame(width: 34, height: 34)
-                                    .background(Color.accentColor.gradient, in: RoundedRectangle(cornerRadius: 9))
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(ch.name).font(.body)
-                                    Text("/b/\(ch.slug)").font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-                    }
-                    .onDelete { store.favorites.remove(atOffsets: $0) }
-                    .onMove { store.favorites.move(fromOffsets: $0, toOffset: $1) }
-                } header: {
-                    Text("즐겨찾는 채널")
-                } footer: {
-                    Text("채널 안에서 ☆ 를 눌러도 여기에 추가돼요.")
-                }
-            }
-            .navigationTitle("아카뷰")
-            .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    Button { showSettings = true } label: { Image(systemName: "gearshape") }
-                }
-                ToolbarItemGroup(placement: .navigationBarTrailing) {
-                    EditButton()
-                    Button { showAdd = true } label: { Image(systemName: "plus") }
-                }
-            }
-            .navigationDestination(for: Route.self) { route in
-                switch route {
-                case .channel(let ch):
-                    ChannelView(channel: ch)
-                case .post(let ch, let id, let title):
-                    PostView(channel: ch, postID: id, initialTitle: title)
-                }
-            }
-            .sheet(isPresented: $showAdd) { AddChannelView() }
-            .sheet(isPresented: $showSettings) { SettingsView() }
+            content()
+                .navigationDestination(for: Route.self) { RouteView(route: $0) }
         }
+        .environmentObject(router)
+    }
+}
+
+struct RouteView: View {
+    let route: Route
+
+    var body: some View {
+        switch route {
+        case .channel(let ch):
+            ChannelView(channel: ch)
+        case .post(let ch, let id, let title):
+            PostView(channel: ch, postID: id, initialTitle: title)
+        case .links(let title, let url):
+            LinkListView(title: title, url: url, emptyText: "아무것도 없어요", needsLogin: true)
+        }
+    }
+}
+
+/// 채널 탭: 내 즐겨찾기 + 사이트 주요 채널
+struct ChannelsView: View {
+    @EnvironmentObject private var store: AppStore
+    @EnvironmentObject private var router: Router
+    @State private var showAdd = false
+
+    private static let fallbackMain: [ChannelLink] = [
+        ("live", "베스트 라이브"), ("hotdeal", "핫딜"), ("headline", "개념글 모음"),
+        ("breaking", "종합 속보"), ("notice", "공지사항"),
+    ].map { ChannelLink(slug: $0.0, name: $0.1, icon: nil) }
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(store.favorites) { ch in
+                    NavigationLink(value: Route.channel(ch)) { ChannelRow(name: ch.name, slug: ch.slug, icon: nil) }
+                }
+                .onDelete { store.favorites.remove(atOffsets: $0) }
+                .onMove { store.favorites.move(fromOffsets: $0, toOffset: $1) }
+            } header: {
+                Text("즐겨찾기")
+            } footer: {
+                Text("채널 안에서 ☆ 를 눌러도 여기에 추가돼요.")
+            }
+            Section("주요 채널") {
+                ForEach(store.mainChannels.isEmpty ? Self.fallbackMain : store.mainChannels) { ch in
+                    NavigationLink(value: Route.channel(ch.channel)) { ChannelRow(name: ch.name, slug: ch.slug, icon: ch.icon) }
+                }
+            }
+        }
+        .navigationTitle("채널")
+        .toolbar {
+            ToolbarItemGroup(placement: .navigationBarTrailing) {
+                EditButton()
+                Button { showAdd = true } label: { Image(systemName: "plus") }
+            }
+        }
+        .sheet(isPresented: $showAdd) {
+            AddChannelView().environmentObject(store).environmentObject(router)
+        }
+    }
+}
+
+struct ChannelRow: View {
+    let name: String
+    let slug: String
+    let icon: URL?
+
+    var body: some View {
+        HStack(spacing: 12) {
+            ChannelIcon(name: name, icon: icon, size: 34)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name).font(.body)
+                Text("/b/\(slug)").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+struct ChannelIcon: View {
+    let name: String
+    let icon: URL?
+    let size: CGFloat
+
+    var body: some View {
+        ZStack {
+            if let icon {
+                RemoteImage(url: icon)
+            } else {
+                LinearGradient(colors: [Self.color(for: name), Self.color(for: name).opacity(0.7)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                Text(String(name.prefix(1)))
+                    .font(.system(size: size * 0.45, weight: .bold))
+                    .foregroundStyle(.white)
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: size * 0.28, style: .continuous))
+    }
+
+    static func color(for name: String) -> Color {
+        let palette: [Color] = [.blue, .purple, .pink, .orange, .teal, .indigo, .green, .red, .mint, .cyan]
+        let h = name.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xffff }
+        return palette[h % palette.count]
     }
 }
 

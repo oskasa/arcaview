@@ -36,7 +36,10 @@ struct PostDetail {
     let rate: String?
     let commentCount: String?
     let bodyHTML: String
-    let comments: [Comment]
+    var comments: [Comment]
+    /// 댓글 페이지 수와 지금 받아온 페이지 (아카라이브는 마지막 페이지를 먼저 보여줘요)
+    let commentPages: Int
+    let commentPage: Int
 }
 
 struct Comment: Identifiable {
@@ -44,8 +47,44 @@ struct Comment: Identifiable {
     let author: String
     let date: Date?
     let text: String
-    let emoticon: URL?
+    let emoticons: [URL]
+    let avatar: URL?
     let depth: Int
+}
+
+/// 메인 화면용
+struct HomeData {
+    var loggedIn: Bool
+    var nickname: String?
+    var subscribed: [ChannelLink]
+    var mainChannels: [ChannelLink]
+    var boxes: [SummaryBox]
+}
+
+struct ChannelLink: Identifiable, Hashable {
+    let slug: String
+    let name: String
+    let icon: URL?
+    var id: String { slug }
+    var channel: Channel { Channel(slug: slug, name: name) }
+}
+
+struct SummaryBox: Identifiable {
+    let channel: ChannelLink
+    let posts: [LinkItem]
+    var id: String { channel.slug }
+}
+
+/// 알림, 스크랩, 최근 읽은 글처럼 "글로 가는 링크" 한 줄
+struct LinkItem: Identifiable, Hashable {
+    let url: URL
+    let title: String
+    let detail: String?
+    let commentCount: Int
+    let date: Date?
+    let timeText: String
+    var id: String { url.absoluteString }
+    var route: Route? { Route(arcaURL: url) }
 }
 
 struct IdentifiedURL: Identifiable, Hashable {
@@ -57,6 +96,7 @@ struct IdentifiedURL: Identifiable, Hashable {
 enum Route: Hashable {
     case channel(Channel)
     case post(channel: String, id: String, title: String?)
+    case links(title: String, url: URL)
 
     /// arca.live 링크를 앱 안 화면으로 바꿔요. 못 바꾸면 nil.
     init?(arcaURL url: URL) {
@@ -81,6 +121,11 @@ enum Arca {
     static func postURL(_ channel: String, _ id: String) -> URL { URL(string: "https://arca.live/b/\(channel)/\(id)")! }
     static func writeURL(_ slug: String) -> URL { URL(string: "https://arca.live/b/\(slug)/write")! }
     static let loginURL = URL(string: "https://arca.live/u/login?goto=%2F")!
+    static let notificationURL = URL(string: "https://arca.live/u/notification")!
+    static let scrapURL = URL(string: "https://arca.live/u/scrap_list")!
+    static let recentsURL = URL(string: "https://arca.live/u/recents")!
+    static let subscribedURL = URL(string: "https://arca.live/b/my")!
+    static func url(_ path: String) -> URL { URL(string: "https://arca.live" + path)! }
 
     /// Cloudflare 인증 쿠키는 UA에 묶이니까, 모든 웹뷰가 같은 꼬리표를 붙여요.
     static let applicationNameForUserAgent = "Version/18.0 Mobile/15E148 Safari/604.1"

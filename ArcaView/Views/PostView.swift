@@ -7,6 +7,8 @@ final class PostViewModel: ObservableObject {
     let postID: String
     @Published var detail: PostDetail?
     @Published var html: String?
+    /// 나중에 불러온 댓글 전체 (본문을 다시 안 그리고 댓글 칸만 바꿔요)
+    @Published var commentsHTML: String?
     @Published var isLoading = false
     @Published var error: String?
     @Published var challenge: IdentifiedURL?
@@ -26,12 +28,45 @@ final class PostViewModel: ObservableObject {
             let raw = try await PageLoader.shared.html(for: url)
             let d = try ArcaParser.parsePost(html: raw)
             detail = d
-            html = ArticleTemplate.render(d, fontSize: fontSize)
+            let more = d.commentPages > 1
+            commentsHTML = nil
+            html = ArticleTemplate.render(d, fontSize: fontSize, loadingMore: more)
+            isLoading = false
+            if more { await loadAllComments(d) }
         } catch LoaderError.challenge(let u) {
             challenge = IdentifiedURL(u)
         } catch {
             self.error = error.localizedDescription
         }
+    }
+
+    /// 아카라이브는 마지막 댓글 페이지만 주니까 나머지 페이지를 4개씩 나눠서 받아요.
+    private func loadAllComments(_ d: PostDetail) async {
+        let pages = Array(1...min(d.commentPages, 30))
+        var byPage: [Int: [Comment]] = [d.commentPage: d.comments]
+        let todo = pages.filter { $0 != d.commentPage }
+        let base = url.absoluteString
+        for start in stride(from: 0, to: todo.count, by: 4) {
+            let chunk = Array(todo[start..<min(start + 4, todo.count)])
+            await withTaskGroup(of: (Int, [Comment]?).self) { group in
+                for p in chunk {
+                    group.addTask { @MainActor in
+                        guard let u = URL(string: "\(base)?cp=\(p)"),
+                              let html = try? await PageLoader.shared.html(for: u) else { return (p, nil) }
+                        return (p, try? ArcaParser.parseComments(html: html))
+                    }
+                }
+                for await (p, list) in group {
+                    if let list { byPage[p] = list }
+                }
+            }
+        }
+        var merged = d
+        var seen = Set<String>()
+        merged.comments = pages.flatMap { byPage[$0] ?? [] }.filter { seen.insert($0.id).inserted }
+        guard detail?.title == d.title else { return }
+        detail = merged
+        commentsHTML = ArticleTemplate.commentsHTML(merged, loadingMore: false)
     }
 }
 
@@ -55,6 +90,7 @@ struct PostView: View {
             if let html = vm.html {
                 ArticleWebView(
                     html: html,
+                    comments: vm.commentsHTML,
                     onImage: { viewer = IdentifiedURL($0) },
                     onLink: { url in
                         if !router.open(url) {
@@ -112,7 +148,10 @@ struct PostView: View {
         }
         .task { if vm.html == nil { await vm.load(fontSize: store.fontSize) } }
         .onChange(of: store.fontSize) { size in
-            if let d = vm.detail { vm.html = ArticleTemplate.render(d, fontSize: size) }
+            if let d = vm.detail {
+                vm.html = ArticleTemplate.render(d, fontSize: size)
+                vm.commentsHTML = nil
+            }
         }
         .fullScreenCover(item: $viewer) { ImageViewer(url: $0.url) }
         .sheet(item: $web, onDismiss: { Task { await vm.load(fontSize: store.fontSize) } }) {
@@ -136,6 +175,7 @@ private extension URL {
 /// 본문 + 댓글을 한 장의 HTML로 보여줘요.
 struct ArticleWebView: UIViewRepresentable {
     let html: String
+    let comments: String?
     let onImage: (URL) -> Void
     let onLink: (URL) -> Void
 
@@ -158,18 +198,35 @@ struct ArticleWebView: UIViewRepresentable {
     }
 
     func updateUIView(_ web: WKWebView, context: Context) {
-        context.coordinator.parent = self
-        if context.coordinator.loadedHTML != html {
-            context.coordinator.loadedHTML = html
+        let c = context.coordinator
+        c.parent = self
+        if c.loadedHTML != html {
+            c.loadedHTML = html
+            c.finished = false
+            c.appliedComments = nil
             web.loadHTMLString(html, baseURL: Arca.base)
         }
+        c.applyComments(web)
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         var parent: ArticleWebView
         var loadedHTML: String?
+        var finished = false
+        var appliedComments: String?
 
         init(_ parent: ArticleWebView) { self.parent = parent }
+
+        func applyComments(_ web: WKWebView) {
+            guard finished, let comments = parent.comments, comments != appliedComments else { return }
+            appliedComments = comments
+            web.evaluateJavaScript("document.getElementById('comments').innerHTML = \(ArticleTemplate.jsString(comments));")
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            finished = true
+            applyComments(webView)
+        }
 
         func userContentController(_ ucc: WKUserContentController, didReceive message: WKScriptMessage) {
             if let s = message.body as? String, let url = Arca.resolve(s) {

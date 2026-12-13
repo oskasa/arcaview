@@ -115,6 +115,18 @@ enum ArcaParser {
             ?? doc.select(".article-info time[datetime]").first()?.attr("datetime")
             ?? ""
 
+        var commentPages = 1
+        var commentPage = 1
+        for a in try doc.select(".article-comment .pagination .page-link") {
+            if let n = Int(try a.text().trimmingCharacters(in: .whitespaces)) { commentPages = max(commentPages, n) }
+        }
+        if let active = try doc.select(".article-comment .pagination .active").first(),
+           let n = Int(try active.text().trimmingCharacters(in: .whitespaces)) {
+            commentPage = n
+        } else {
+            commentPage = commentPages
+        }
+
         return PostDetail(
             title: title.isEmpty ? (try doc.title()) : title,
             category: category,
@@ -124,8 +136,15 @@ enum ArcaParser {
             rate: try info("추천"),
             commentCount: try info("댓글"),
             bodyHTML: bodyHTML,
-            comments: try parseComments(doc)
+            comments: try parseComments(doc),
+            commentPages: commentPages,
+            commentPage: commentPage
         )
+    }
+
+    /// 댓글 다른 페이지만 따로 읽을 때
+    static func parseComments(html: String) throws -> [Comment] {
+        try parseComments(SwiftSoup.parse(html, "https://arca.live"))
     }
 
     static func parseComments(_ doc: Document) throws -> [Comment] {
@@ -136,35 +155,159 @@ enum ArcaParser {
             let pre = try item.select(".message .text pre").first() ?? item.select(".text pre").first()
             let text = try pre.map(preText) ?? ""
 
-            var emoticon: URL?
-            if let emo = try item.select(".emoticon").first() {
+            var emoticons: [URL] = []
+            for emo in try item.select(".message .emoticon") {
                 var src = try emo.attr("src")
                 if src.isEmpty { src = try emo.attr("data-src") }
                 if emo.tagName() == "video" {
                     let poster = try emo.attr("poster")
                     if !poster.isEmpty { src = poster }
                 }
-                emoticon = Arca.resolve(src)
+                if let u = Arca.resolve(src) { emoticons.append(u) }
+            }
+            var avatar: URL?
+            if let img = try infoRow?.select(".avatar img").first() {
+                avatar = Arca.resolve(try img.attr("src"))
             }
 
-            if text.isEmpty && emoticon == nil { continue }
+            if text.isEmpty && emoticons.isEmpty { continue }
             result.append(Comment(
                 id: item.id().isEmpty ? UUID().uuidString : item.id(),
                 author: try userName(in: infoRow),
                 date: parseDate(try infoRow?.select("time[datetime]").first()?.attr("datetime") ?? ""),
                 text: text,
-                emoticon: emoticon,
+                emoticons: emoticons,
+                avatar: avatar,
                 depth: depth
             ))
         }
         return result
     }
 
+    // MARK: - 메인 화면
+
+    static func parseHome(html: String) throws -> HomeData {
+        let doc = try SwiftSoup.parse(html, "https://arca.live")
+        let loggedIn = try !doc.select("a[href*=/u/logout]").isEmpty()
+        var nickname: String?
+        if loggedIn, let a = try doc.select(".user-menu-parent a[href*=/u/@]").first() {
+            let t = try a.text().trimmingCharacters(in: .whitespacesAndNewlines)
+            nickname = t.isEmpty ? nil : t
+        }
+
+        var subscribed: [ChannelLink] = []
+        for a in try doc.select(".my-subscribe-channels a.channel") {
+            guard let slug = channelSlug(try a.attr("href")) else { continue }
+            let name = try a.select(".channel-name").first()?.text() ?? slug
+            var icon: URL?
+            if let img = try a.select("img").first() { icon = Arca.resolve(try img.attr("src")) }
+            subscribed.append(ChannelLink(slug: slug, name: cleanChannelName(name), icon: icon))
+        }
+
+        // 상단 메뉴의 "구독 채널" / "주요 채널" 드롭다운
+        var mainChannels: [ChannelLink] = []
+        for dd in try doc.select(".navbar .nav-item.dropdown") {
+            let label = try dd.select("a").first()?.text() ?? ""
+            let isMain = label.contains("주요")
+            let isSub = label.contains("구독")
+            guard isMain || isSub else { continue }
+            for a in try dd.select(".dropdown-menu a[href]") {
+                guard let slug = channelSlug(try a.attr("href")) else { continue }
+                let link = ChannelLink(slug: slug, name: cleanChannelName(try a.text()), icon: nil)
+                if isMain {
+                    if !mainChannels.contains(where: { $0.slug == slug }) { mainChannels.append(link) }
+                } else if !subscribed.contains(where: { $0.slug == slug }) {
+                    subscribed.append(link)
+                }
+            }
+        }
+
+        var boxes: [SummaryBox] = []
+        for item in try doc.select(".board-summary .summary-item") {
+            guard let titleA = try item.select("a.item-title").first(),
+                  let slug = channelSlug(try titleA.attr("href")) else { continue }
+            let channel = ChannelLink(slug: slug, name: cleanChannelName(try titleA.text()), icon: nil)
+            var posts: [LinkItem] = []
+            for a in try item.select(".link-list a[href]") {
+                guard let url = Arca.resolve(try a.attr("href")) else { continue }
+                let time = try a.select("time[datetime]").first()
+                let date = parseDate(try time?.attr("datetime") ?? "")
+                let timeText = try time?.text() ?? ""
+                _ = try a.select(".leaf-info").remove()
+                var title = try a.text()
+                var count = 0
+                if let r = title.range(of: #"\s*\[(\d+)\]\s*$"#, options: .regularExpression) {
+                    count = Int(title[r].filter(\.isNumber)) ?? 0
+                    title.removeSubrange(r)
+                }
+                title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !title.isEmpty else { continue }
+                posts.append(LinkItem(url: url, title: title, detail: nil, commentCount: count, date: date, timeText: timeText))
+            }
+            if !posts.isEmpty { boxes.append(SummaryBox(channel: channel, posts: posts)) }
+        }
+
+        return HomeData(loggedIn: loggedIn, nickname: nickname, subscribed: subscribed,
+                        mainChannels: mainChannels, boxes: boxes)
+    }
+
+    /// 알림 / 스크랩 / 최근 읽은 글처럼 형식이 제각각인 페이지에서 글 링크만 모아요.
+    static func parseLinks(html: String) throws -> [LinkItem] {
+        let list = try parseList(html: html, channel: "")
+        if !list.posts.isEmpty {
+            return list.posts.map {
+                LinkItem(url: Arca.postURL($0.channel, $0.id), title: $0.title,
+                         detail: [$0.category, $0.author.isEmpty ? nil : $0.author].compactMap { $0 }.joined(separator: " · "),
+                         commentCount: $0.commentCount, date: $0.date, timeText: $0.timeText)
+            }
+        }
+        let doc = try SwiftSoup.parse(html, "https://arca.live")
+        let scope: Element? = try doc.select("article.board-article").first() ?? doc.select("main").first() ?? doc.body()
+        guard let scope else { return [] }
+        var seen = Set<String>()
+        var result: [LinkItem] = []
+        for a in try scope.select("a[href]") {
+            let href = try a.attr("href")
+            guard postRef(href) != nil, let url = Arca.resolve(href) else { continue }
+            let title = try a.text().trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !title.isEmpty, !seen.contains(url.absoluteString) else { continue }
+            seen.insert(url.absoluteString)
+            // 가까운 조상에서 시간 찾기
+            var time = try a.select("time[datetime]").first()
+            var node: Element? = a.parent()
+            var hops = 0
+            while time == nil, let n = node, hops < 3 {
+                time = try n.select("time[datetime]").first()
+                node = n.parent()
+                hops += 1
+            }
+            result.append(LinkItem(url: url, title: title, detail: nil, commentCount: 0,
+                                   date: parseDate(try time?.attr("datetime") ?? ""),
+                                   timeText: try time?.text() ?? ""))
+        }
+        return result
+    }
+
     // MARK: - 도우미
+
+    static func channelSlug(_ href: String) -> String? {
+        guard let url = Arca.resolve(href), url.host?.hasSuffix("arca.live") == true else { return nil }
+        let parts = url.pathComponents.filter { $0 != "/" }
+        guard parts.count == 2, parts[0] == "b", parts[1] != "my" else { return nil }
+        return parts[1]
+    }
+
+    /// "순애 채널 2" → "순애", "베스트 라이브" → 그대로
+    static func cleanChannelName(_ s: String) -> String {
+        var t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        t = t.replacingOccurrences(of: #"\s*\d+$"#, with: "", options: .regularExpression)
+        if t.hasSuffix(" 채널") { t = String(t.dropLast(3)) }
+        return t
+    }
 
     /// /b/채널/12345 → (채널, 12345)
     static func postRef(_ href: String) -> (channel: String, id: String)? {
-        let path = href.components(separatedBy: "?").first ?? href
+        let path = href.components(separatedBy: CharacterSet(charactersIn: "?#")).first ?? href
         let parts = path.components(separatedBy: "/").filter { !$0.isEmpty }
         guard let bIndex = parts.firstIndex(of: "b"), parts.count > bIndex + 2 else { return nil }
         let id = parts[bIndex + 2]
@@ -175,7 +318,9 @@ enum ArcaParser {
     static func userName(in el: Element?) throws -> String {
         guard let el else { return "" }
         if let f = try el.select("[data-filter]").first() {
+            // "닉네임#12345" 처럼 고유번호가 붙어 있으면 떼요
             let v = try f.attr("data-filter")
+                .replacingOccurrences(of: #"#\d+$"#, with: "", options: .regularExpression)
             if !v.isEmpty { return v }
         }
         let user = try el.select(".user-info").first() ?? el
