@@ -38,6 +38,12 @@ enum ArticleTemplate {
         .body * { max-width:100% !important; }
         .body img, .body video { height:auto !important; }
         .body iframe { width:100% !important; aspect-ratio:16/9; height:auto !important; border:0; }
+        /* 사진·영상은 여백 없이 화면 가로 꽉 차게 */
+        .body img.full, .body video.full, .body iframe.full {
+          display:block; width:100vw !important; max-width:100vw !important; height:auto;
+          margin-left:calc(50% - 50vw) !important; margin-right:calc(50% - 50vw) !important; }
+        .body iframe.full { height:calc(100vw * 9 / 16) !important; }
+        .body img.full + br, .body video.full + br { display:none; }
         .body p { margin:0 0 .35em; }
         .body table { display:block; overflow-x:auto; }
         @media (prefers-color-scheme: dark) {
@@ -105,7 +111,17 @@ enum ArticleTemplate {
         <script>
         function act(o) { window.webkit.messageHandlers.action.postMessage(o); }
         function goComments() { document.getElementById('commentHead').scrollIntoView({behavior:'smooth'}); }
-        document.querySelectorAll('.body video').forEach(function(v){ v.setAttribute('playsinline',''); });
+        document.querySelectorAll('.body video').forEach(function(v){ v.setAttribute('playsinline',''); v.classList.add('full'); });
+        document.querySelectorAll('.body iframe').forEach(function(f){ f.classList.add('full'); });
+        // 작은 그림(아카콘·아이콘)은 그대로, 큰 사진만 꽉 차게
+        function fit(i) {
+          if (i.classList.contains('arca-emoticon') || i.closest('.emoticon-wrapper')) return;
+          var w = i.naturalWidth || parseInt(i.getAttribute('width') || '0', 10);
+          if (!w || w >= 200) i.classList.add('full'); else i.classList.remove('full');
+        }
+        document.querySelectorAll('.body img').forEach(function(i){
+          fit(i); if (!i.complete) i.addEventListener('load', function(){ fit(i); });
+        });
         document.addEventListener('click', function(e){
           var t = e.target;
           var emo = t.closest && t.closest('#comments .emoticon');

@@ -22,7 +22,7 @@ struct SettingsView: View {
                         Text("본문 글자 크기: \(Int(store.fontSize))")
                         Slider(value: $store.fontSize, in: 12...26, step: 1)
                     }
-                    Toggle("목록에 썸네일 보이기", isOn: $store.showThumbnails)
+                    Toggle("길게 눌렀을 때 사진 미리보기", isOn: $store.showThumbnails)
                 } header: {
                     Text("보기")
                 }

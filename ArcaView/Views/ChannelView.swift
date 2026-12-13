@@ -164,7 +164,17 @@ struct ChannelView: View {
                 }
                 ForEach(vm.posts) { post in
                     NavigationLink(value: Route.post(channel: post.channel, id: post.id, title: post.title)) {
-                        PostRow(post: post, showThumbnail: store.showThumbnails)
+                        PostRow(post: post)
+                    }
+                    .contextMenu {
+                        Button { router.path.append(Route.post(channel: post.channel, id: post.id, title: post.title)) } label: {
+                            Label("글 열기", systemImage: "doc.text")
+                        }
+                        Button { UIPasteboard.general.string = Arca.postURL(post.channel, post.id).absoluteString } label: {
+                            Label("링크 복사", systemImage: "link")
+                        }
+                    } preview: {
+                        PostPreview(post: post, showImage: store.showThumbnails)
                     }
                     .onAppear {
                         if post.id == vm.posts.last?.id { Task { await vm.loadMore() } }
@@ -634,9 +644,35 @@ struct NoticeSheet: View {
     }
 }
 
+/// 목록에서 길게 눌렀을 때만 뜨는 미리보기 (사진 + 제목)
+struct PostPreview: View {
+    let post: PostSummary
+    let showImage: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if showImage, let thumb = post.thumbnail {
+                RemoteImage(url: thumb)
+                    .frame(width: 320, height: 260)
+                    .clipped()
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text(post.title).font(.headline).lineLimit(3)
+                HStack(spacing: 7) {
+                    if let c = post.category { Text(c).foregroundStyle(Color.accentColor).fontWeight(.semibold) }
+                    Text(post.author).lineLimit(1)
+                    Text(Arca.relativeTime(post.date, fallback: post.timeText))
+                }
+                .font(.caption).foregroundStyle(.secondary)
+            }
+            .padding(14)
+        }
+        .frame(width: 320, alignment: .leading)
+    }
+}
+
 struct PostRow: View {
     let post: PostSummary
-    let showThumbnail: Bool
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -670,11 +706,6 @@ struct PostRow: View {
                 .foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
-            if showThumbnail, let thumb = post.thumbnail {
-                RemoteImage(url: thumb)
-                    .frame(width: 60, height: 60)
-                    .clipped()
-            }
         }
         .padding(.vertical, 3)
     }
