@@ -7,7 +7,7 @@ enum ArcaParser {
 
     // MARK: - 글 목록
 
-    static func parseList(html: String, channel: String) throws -> (posts: [PostSummary], channelName: String?) {
+    static func parseList(html: String, channel: String) throws -> ChannelPage {
         let doc = try SwiftSoup.parse(html, "https://arca.live")
         var posts: [PostSummary] = []
 
@@ -64,7 +64,8 @@ enum ArcaParser {
                 commentCount: commentCount,
                 thumbnail: thumb,
                 hasMedia: hasMedia,
-                extra: extra
+                extra: extra,
+                isBest: try !row.select("[class*=star]").isEmpty()
             ))
         }
 
@@ -74,7 +75,18 @@ enum ArcaParser {
             name = (try doc.title()).components(separatedBy: " - ").first ?? ""
         }
         name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        return (posts, name.isEmpty ? nil : name)
+
+        var categories: [ChannelCategory] = []
+        for a in try doc.select(".board-category .item a") {
+            let label = try a.text().trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !label.isEmpty else { continue }
+            let href = try a.attr("href")
+            let value = URLComponents(string: href)?.queryItems?.first(where: { $0.name == "category" })?.value
+            if !categories.contains(where: { $0.value == value }) {
+                categories.append(ChannelCategory(name: label, value: value))
+            }
+        }
+        return ChannelPage(posts: posts, channelName: name.isEmpty ? nil : cleanChannelName(name), categories: categories)
     }
 
     // MARK: - 글 본문 + 댓글
@@ -127,13 +139,20 @@ enum ArcaParser {
             commentPage = commentPages
         }
 
+        var authorAvatar: URL?
+        if let img = try head?.select(".member-info .avatar img").first() {
+            authorAvatar = Arca.resolve(try img.attr("src"))
+        }
+
         return PostDetail(
             title: title.isEmpty ? (try doc.title()) : title,
             category: category,
             author: try userName(in: head?.select(".member-info").first()),
+            authorAvatar: authorAvatar,
             date: parseDate(dateRaw),
             views: try info("조회수"),
             rate: try info("추천"),
+            rateDown: try info("비추천"),
             commentCount: try info("댓글"),
             bodyHTML: bodyHTML,
             comments: try parseComments(doc),
@@ -155,7 +174,7 @@ enum ArcaParser {
             let pre = try item.select(".message .text pre").first() ?? item.select(".text pre").first()
             let text = try pre.map(preText) ?? ""
 
-            var emoticons: [URL] = []
+            var emoticons: [Emoticon] = []
             for emo in try item.select(".message .emoticon") {
                 var src = try emo.attr("src")
                 if src.isEmpty { src = try emo.attr("data-src") }
@@ -163,7 +182,8 @@ enum ArcaParser {
                     let poster = try emo.attr("poster")
                     if !poster.isEmpty { src = poster }
                 }
-                if let u = Arca.resolve(src) { emoticons.append(u) }
+                let eid = try emo.attr("data-id")
+                if let u = Arca.resolve(src) { emoticons.append(Emoticon(url: u, id: eid.isEmpty ? nil : eid)) }
             }
             var avatar: URL?
             if let img = try infoRow?.select(".avatar img").first() {
@@ -249,6 +269,24 @@ enum ArcaParser {
 
         return HomeData(loggedIn: loggedIn, nickname: nickname, subscribed: subscribed,
                         mainChannels: mainChannels, boxes: boxes)
+    }
+
+    /// /api/notification 응답 (웹뷰가 JSON을 <pre>로 보여줘서 본문 글자만 꺼내 읽어요)
+    static func parseNotifications(html: String) throws -> [NotificationItem] {
+        let doc = try SwiftSoup.parse(html, "https://arca.live")
+        let text = try doc.body()?.text(trimAndNormaliseWhitespace: false) ?? ""
+        guard let start = text.firstIndex(of: "{"), let data = String(text[start...]).data(using: .utf8),
+              let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let list = obj["notifications"] as? [[String: Any]] else { throw LoaderError.parse }
+        return list.map { n in
+            let link = (n["link"] as? String).flatMap { Arca.resolve($0) }
+            var date: Date?
+            if let t = n["time"] as? String { date = parseDate(t) }
+            else if let t = n["time"] as? Double { date = Date(timeIntervalSince1970: t > 1e11 ? t / 1000 : t) }
+            let id = (n["id"].map { "\($0)" }) ?? UUID().uuidString
+            return NotificationItem(id: id, title: (n["title"] as? String) ?? "", url: link,
+                                    date: date, isRead: (n["isRead"] as? Bool) ?? false)
+        }
     }
 
     /// 알림 / 스크랩 / 최근 읽은 글처럼 형식이 제각각인 페이지에서 글 링크만 모아요.

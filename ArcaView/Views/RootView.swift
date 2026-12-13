@@ -8,10 +8,7 @@ struct MainTabView: View {
                 .tabItem { Label("홈", systemImage: "house.fill") }
             TabRoot { ChannelsView() }
                 .tabItem { Label("채널", systemImage: "square.grid.2x2.fill") }
-            TabRoot {
-                LinkListView(title: "알림", url: Arca.notificationURL,
-                             emptyText: "새 알림이 없어요", needsLogin: true)
-            }
+            TabRoot { NotificationsView() }
             .tabItem { Label("알림", systemImage: "bell.fill") }
             TabRoot { LibraryView() }
                 .tabItem { Label("보관함", systemImage: "tray.full.fill") }
@@ -48,7 +45,11 @@ struct RouteView: View {
         case .post(let ch, let id, let title):
             PostView(channel: ch, postID: id, initialTitle: title)
         case .links(let title, let url):
-            LinkListView(title: title, url: url, emptyText: "아무것도 없어요", needsLogin: true)
+            if url == Arca.notificationURL {
+                NotificationsView()
+            } else {
+                LinkListView(title: title, url: url, emptyText: "아무것도 없어요", needsLogin: true)
+            }
         }
     }
 }

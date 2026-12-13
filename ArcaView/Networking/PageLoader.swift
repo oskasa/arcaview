@@ -25,6 +25,12 @@ final class PageLoader {
     private var rules: WKContentRuleList?
     private var rulesPrepared = false
 
+    /// 이미지/영상/폰트/CSS 차단 규칙 (숨은 웹뷰용)
+    func blockRules() async -> WKContentRuleList? {
+        await prepareRules()
+        return rules
+    }
+
     func html(for url: URL) async throws -> String {
         await prepareRules()
         let session = LoadSession(url: url, rules: rules)

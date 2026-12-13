@@ -31,15 +31,12 @@ struct HomeView: View {
     @StateObject private var vm = HomeViewModel()
     @State private var showLogin = false
 
-    private static let shortcuts: [(slug: String, name: String, icon: String, color: Color)] = [
-        ("live", "베스트 라이브", "flame.fill", .red),
-        ("hotdeal", "핫딜", "tag.fill", .orange),
-        ("headline", "개념글", "star.fill", .yellow),
-        ("breaking", "속보", "bolt.fill", .blue),
-    ]
+    private static let fallbackMain: [ChannelLink] = [
+        ("live", "베스트 라이브"), ("hotdeal", "핫딜"), ("headline", "개념글 모음"), ("breaking", "종합 속보"),
+    ].map { ChannelLink(slug: $0.0, name: $0.1, icon: nil) }
 
     /// 사이트 구독 채널 + 앱 즐겨찾기 (겹치면 한 번만)
-    private var quickChannels: [ChannelLink] {
+    private var myChannels: [ChannelLink] {
         var list = vm.data?.subscribed ?? []
         for f in store.favorites where !list.contains(where: { $0.slug == f.slug }) {
             list.append(ChannelLink(slug: f.slug, name: f.name, icon: nil))
@@ -47,114 +44,275 @@ struct HomeView: View {
         return list
     }
 
+    private var mainChannels: [ChannelLink] {
+        let m = vm.data?.mainChannels ?? store.mainChannels
+        return m.isEmpty ? Self.fallbackMain : m
+    }
+
     var body: some View {
-        List {
-            // 로그인 안내
-            if store.loggedIn == false {
-                Section {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                // 주요 채널 칩
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(mainChannels) { ch in
+                            NavigationLink(value: Route.channel(ch.channel)) {
+                                Text(ch.name)
+                                    .font(.subheadline)
+                                    .foregroundStyle(Color.accentColor)
+                                    .padding(.horizontal, 14).padding(.vertical, 7)
+                                    .overlay(Capsule().strokeBorder(Color.accentColor.opacity(0.8), lineWidth: 1.3))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                }
+                .padding(.top, 6)
+
+                if store.loggedIn == false {
                     Button { showLogin = true } label: {
                         HStack(spacing: 12) {
                             Image(systemName: "person.crop.circle.badge.plus")
                                 .font(.title2).foregroundStyle(Color.accentColor)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("로그인하기").font(.headline)
-                                Text("구독 채널, 알림, 스크랩을 볼 수 있어요")
+                                Text("로그인하기").font(.headline).foregroundStyle(.primary)
+                                Text("구독 채널, 알림, 스크랩, 댓글 쓰기를 할 수 있어요")
                                     .font(.caption).foregroundStyle(.secondary)
                             }
+                            Spacer()
+                            Image(systemName: "chevron.right").foregroundStyle(.tertiary)
                         }
+                        .padding(14)
+                        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                     }
+                    .buttonStyle(.plain)
+                    .padding(.horizontal, 16)
                 }
-            }
 
-            // 빠른 이동
-            Section {
-                HStack(spacing: 0) {
-                    ForEach(Self.shortcuts, id: \.slug) { s in
-                        NavigationLink(value: Route.channel(Channel(slug: s.slug, name: s.name))) {
-                            VStack(spacing: 6) {
-                                Image(systemName: s.icon)
-                                    .font(.title3)
-                                    .foregroundStyle(.white)
-                                    .frame(width: 46, height: 46)
-                                    .background(s.color.gradient, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                                Text(s.name).font(.caption).foregroundStyle(.primary).lineLimit(1)
-                            }
-                            .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.vertical, 6)
-            }
-
-            // 구독 채널 / 즐겨찾기
-            if !quickChannels.isEmpty {
-                Section(store.loggedIn == true ? "구독 채널" : "즐겨찾기") {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(alignment: .top, spacing: 14) {
-                            ForEach(quickChannels) { ch in
+                // 구독 채널 (동그란 아이콘 4줄 격자)
+                if !myChannels.isEmpty {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text(store.loggedIn == true ? "구독 채널" : "즐겨찾는 채널")
+                            .font(.title3.weight(.bold))
+                            .foregroundStyle(Color.accentColor)
+                            .padding(.horizontal, 16)
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 16) {
+                            ForEach(myChannels) { ch in
                                 NavigationLink(value: Route.channel(ch.channel)) {
-                                    VStack(spacing: 6) {
-                                        ChannelIcon(name: ch.name, icon: ch.icon, size: 52)
+                                    VStack(spacing: 7) {
+                                        RoundChannelIcon(name: ch.name, icon: ch.icon)
                                         Text(ch.name)
-                                            .font(.caption2)
+                                            .font(.caption)
                                             .foregroundStyle(.primary)
-                                            .lineLimit(1)
-                                            .frame(width: 60)
+                                            .lineLimit(2)
+                                            .multilineTextAlignment(.center)
                                     }
                                 }
                                 .buttonStyle(.plain)
                             }
                         }
-                        .padding(.vertical, 6)
-                    }
-                    .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
-                }
-            }
-
-            // 채널별 최신글 상자
-            if let boxes = vm.data?.boxes {
-                ForEach(boxes) { box in
-                    Section {
-                        ForEach(box.posts.prefix(5)) { item in
-                            LinkRow(item: item, compact: true)
-                        }
-                    } header: {
-                        NavigationLink(value: Route.channel(box.channel.channel)) {
-                            HStack(spacing: 4) {
-                                Text(box.channel.name).font(.subheadline.weight(.bold)).foregroundStyle(.primary)
-                                Image(systemName: "chevron.right").font(.caption2.weight(.bold))
-                                Spacer()
-                            }
-                        }
-                        .textCase(nil)
+                        .padding(.horizontal, 12)
                     }
                 }
-            }
 
-            if vm.isLoading && vm.data == nil {
-                HStack { Spacer(); ProgressView(); Spacer() }.listRowBackground(Color.clear)
-            }
-            if let err = vm.error {
-                Section {
+                // 채널별 최신글 카드
+                if let boxes = vm.data?.boxes, !boxes.isEmpty {
+                    Text("지금 뜨는 채널")
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(Color.accentColor)
+                        .padding(.horizontal, 16)
+                        .padding(.top, 4)
+                    ForEach(boxes) { box in
+                        BoxCard(box: box)
+                    }
+                }
+
+                if vm.isLoading && vm.data == nil {
+                    HStack { Spacer(); ProgressView(); Spacer() }.padding(.top, 40)
+                }
+                if let err = vm.error {
                     VStack(spacing: 8) {
                         Text("(｡•́︿•̀｡)").font(.title2)
                         Text(err).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
                         Button("다시 시도") { Task { await vm.load(store: store) } }.buttonStyle(.bordered)
                     }
                     .frame(maxWidth: .infinity)
+                    .padding(.top, 30)
+                }
+            }
+            .padding(.bottom, 30)
+        }
+        .background(Color(.systemGroupedBackground))
+        .navigationTitle("아카뷰")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                NavigationLink(value: Route.links(title: "알림", url: Arca.notificationURL)) {
+                    Image(systemName: "bell.fill")
                 }
             }
         }
-        .listStyle(.insetGrouped)
-        .navigationTitle(store.nickname.map { "\($0)님 안녕하세요" } ?? "아카뷰")
-        .navigationBarTitleDisplayMode(.inline)
         .refreshable { await vm.load(store: store) }
         .task { if vm.data == nil { await vm.load(store: store) } }
         .sheet(isPresented: $showLogin, onDismiss: { Task { await vm.load(store: store) } }) {
             WebSheet(url: Arca.loginURL, title: "로그인")
         }
         .sheet(item: $vm.challenge, onDismiss: { Task { await vm.load(store: store) } }) {
+            WebSheet(url: $0.url, title: "인증하고 닫아주세요")
+        }
+    }
+}
+
+struct RoundChannelIcon: View {
+    let name: String
+    let icon: URL?
+    var size: CGFloat = 64
+
+    var body: some View {
+        ZStack {
+            if let icon {
+                RemoteImage(url: icon)
+            } else {
+                LinearGradient(colors: [ChannelIcon.color(for: name), ChannelIcon.color(for: name).opacity(0.65)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                Text(String(name.prefix(1)))
+                    .font(.system(size: size * 0.4, weight: .bold))
+                    .foregroundStyle(.white)
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+        .overlay(Circle().strokeBorder(Color.primary.opacity(0.08)))
+    }
+}
+
+/// 채널 최신글 카드
+struct BoxCard: View {
+    let box: SummaryBox
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            NavigationLink(value: Route.channel(box.channel.channel)) {
+                HStack {
+                    Text(box.channel.name).font(.headline)
+                    Spacer()
+                    Text("더보기").font(.caption).foregroundStyle(.secondary)
+                    Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(.tertiary)
+                }
+                .padding(.horizontal, 14).padding(.vertical, 12)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            Divider().padding(.horizontal, 14)
+            ForEach(Array(box.posts.prefix(5))) { item in
+                if let route = item.route {
+                    NavigationLink(value: route) {
+                        HStack(spacing: 6) {
+                            Text(item.title).font(.subheadline).lineLimit(1)
+                            if item.commentCount > 0 {
+                                Text("[\(item.commentCount)]").font(.caption).foregroundStyle(Color.accentColor)
+                            }
+                            Spacer(minLength: 4)
+                            Text(Arca.relativeTime(item.date, fallback: item.timeText))
+                                .font(.caption2).foregroundStyle(.secondary).fixedSize()
+                        }
+                        .padding(.horizontal, 14).padding(.vertical, 9)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.bottom, 2)
+        }
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .padding(.horizontal, 16)
+    }
+}
+
+/// 알림 탭: 사이트의 /api/notification 을 그대로 읽어요
+@MainActor
+final class NotificationsViewModel: ObservableObject {
+    @Published var items: [NotificationItem] = []
+    @Published var isLoading = false
+    @Published var loaded = false
+    @Published var error: String?
+    @Published var challenge: IdentifiedURL?
+
+    func load() async {
+        isLoading = true
+        error = nil
+        defer { isLoading = false; loaded = true }
+        do {
+            let html = try await PageLoader.shared.html(for: Arca.url("/api/notification"))
+            items = try ArcaParser.parseNotifications(html: html)
+        } catch LoaderError.challenge(let u) {
+            challenge = IdentifiedURL(u)
+        } catch {
+            self.error = "알림을 못 불러왔어요. 로그인했는지 확인해 주세요."
+        }
+    }
+}
+
+struct NotificationsView: View {
+    @StateObject private var vm = NotificationsViewModel()
+    @State private var web: IdentifiedURL?
+
+    var body: some View {
+        List {
+            ForEach(vm.items) { n in
+                let content = HStack(alignment: .top, spacing: 10) {
+                    Circle()
+                        .fill(n.isRead ? Color.clear : Color.accentColor)
+                        .frame(width: 8, height: 8)
+                        .padding(.top, 7)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(n.title)
+                            .font(.subheadline)
+                            .foregroundStyle(n.isRead ? Color.secondary : Color.primary)
+                            .lineLimit(3)
+                        Text(Arca.relativeTime(n.date, fallback: ""))
+                            .font(.caption2).foregroundStyle(.secondary)
+                    }
+                }
+                if let url = n.url, let route = Route(arcaURL: url) {
+                    NavigationLink(value: route) { content }
+                } else if let url = n.url {
+                    Button { web = IdentifiedURL(url) } label: { content }.buttonStyle(.plain)
+                } else {
+                    content
+                }
+            }
+            if vm.isLoading && vm.items.isEmpty {
+                HStack { Spacer(); ProgressView(); Spacer() }.listRowSeparator(.hidden)
+            }
+            if vm.loaded && !vm.isLoading && vm.items.isEmpty {
+                VStack(spacing: 10) {
+                    if let err = vm.error {
+                        Text("(=ↀωↀ=)").font(.title2)
+                        Text(err).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        Button("로그인") { web = IdentifiedURL(Arca.loginURL) }.buttonStyle(.borderedProminent)
+                    } else {
+                        Text("(˶ᵔ ᵕ ᵔ˶)").font(.title2)
+                        Text("새 알림이 없어요").foregroundStyle(.secondary)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 40)
+                .listRowSeparator(.hidden)
+            }
+        }
+        .listStyle(.plain)
+        .navigationTitle("알림")
+        .refreshable { await vm.load() }
+        .task { if !vm.loaded { await vm.load() } }
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Button { web = IdentifiedURL(Arca.notificationURL) } label: { Image(systemName: "globe") }
+            }
+        }
+        .sheet(item: $web, onDismiss: { Task { await vm.load() } }) { WebSheet(url: $0.url, title: "알림") }
+        .sheet(item: $vm.challenge, onDismiss: { Task { await vm.load() } }) {
             WebSheet(url: $0.url, title: "인증하고 닫아주세요")
         }
     }

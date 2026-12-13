@@ -25,15 +25,44 @@ struct PostSummary: Identifiable, Hashable {
     let thumbnail: URL?
     let hasMedia: Bool
     let extra: String?
+    let isBest: Bool
+}
+
+struct ChannelCategory: Identifiable, Hashable {
+    let name: String
+    /// nil = 전체
+    let value: String?
+    var id: String { value ?? "" }
+}
+
+struct ChannelPage {
+    var posts: [PostSummary]
+    var channelName: String?
+    var categories: [ChannelCategory]
+}
+
+struct Emoticon: Hashable {
+    let url: URL
+    let id: String?
+}
+
+struct NotificationItem: Identifiable, Hashable {
+    let id: String
+    let title: String
+    let url: URL?
+    let date: Date?
+    let isRead: Bool
 }
 
 struct PostDetail {
     let title: String
     let category: String?
     let author: String
+    let authorAvatar: URL?
     let date: Date?
     let views: String?
     let rate: String?
+    let rateDown: String?
     let commentCount: String?
     let bodyHTML: String
     var comments: [Comment]
@@ -47,7 +76,7 @@ struct Comment: Identifiable {
     let author: String
     let date: Date?
     let text: String
-    let emoticons: [URL]
+    let emoticons: [Emoticon]
     let avatar: URL?
     let depth: Int
 }
