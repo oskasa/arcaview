@@ -19,6 +19,29 @@ final class AppStore: ObservableObject {
     /// 메인 페이지를 읽을 때마다 갱신돼요 (nil = 아직 모름)
     @Published var loggedIn: Bool?
     @Published var nickname: String?
+    @Published var points: String?
+
+    /// 화면 테마: system / light / dark
+    @Published var theme: String {
+        didSet { UserDefaults.standard.set(theme, forKey: "theme") }
+    }
+    var colorScheme: ColorScheme? {
+        switch theme {
+        case "light": return .light
+        case "dark": return .dark
+        default: return nil
+        }
+    }
+    var themeName: String {
+        switch theme {
+        case "light": return "라이트"
+        case "dark": return "다크"
+        default: return "시스템"
+        }
+    }
+    func cycleTheme() {
+        theme = theme == "system" ? "light" : (theme == "light" ? "dark" : "system")
+    }
     @Published var mainChannels: [ChannelLink] = []
 
     /// 최근 검색어 (최대 15개)
@@ -46,6 +69,7 @@ final class AppStore: ObservableObject {
         fontSize = fs == 0 ? 16 : fs
         showThumbnails = d.object(forKey: "showThumbnails") as? Bool ?? true
         recentSearches = d.stringArray(forKey: "recentSearches") ?? []
+        theme = d.string(forKey: "theme") ?? "system"
     }
 
     func isFavorite(_ slug: String) -> Bool { favorites.contains { $0.slug == slug } }

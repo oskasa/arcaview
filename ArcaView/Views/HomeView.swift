@@ -17,6 +17,7 @@ final class HomeViewModel: ObservableObject {
             data = d
             store.loggedIn = d.loggedIn
             store.nickname = d.nickname
+            store.points = d.points
             if !d.mainChannels.isEmpty { store.mainChannels = d.mainChannels }
         } catch LoaderError.challenge(let u) {
             challenge = IdentifiedURL(u)
@@ -28,8 +29,13 @@ final class HomeViewModel: ObservableObject {
 
 struct HomeView: View {
     @EnvironmentObject private var store: AppStore
+    @EnvironmentObject private var router: Router
     @StateObject private var vm = HomeViewModel()
     @State private var showLogin = false
+    @State private var showMenu = false
+    @State private var showFinder = false
+    @State private var showSettings = false
+    @State private var web: IdentifiedURL?
 
     private static let fallbackMain: [ChannelLink] = [
         ("live", "베스트 라이브"), ("hotdeal", "핫딜"), ("headline", "개념글 모음"), ("breaking", "종합 속보"),
@@ -41,6 +47,14 @@ struct HomeView: View {
         for f in store.favorites where !list.contains(where: { $0.slug == f.slug }) {
             list.append(ChannelLink(slug: f.slug, name: f.name, icon: nil))
         }
+        return list
+    }
+
+    /// 채널 찾기에 보여줄 채널: 내 채널 + 주요 채널 + 지금 뜨는 채널
+    private var finderChannels: [ChannelLink] {
+        var list = myChannels
+        let extra = mainChannels + (vm.data?.boxes.map { $0.channel } ?? [])
+        for c in extra where !list.contains(where: { $0.slug == c.slug }) { list.append(c) }
         return list
     }
 
@@ -146,12 +160,27 @@ struct HomeView: View {
         .navigationTitle("아카뷰")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
+            ToolbarItem(placement: .navigationBarLeading) {
+                Button { showMenu = true } label: { Image(systemName: "line.3.horizontal") }
+            }
+            ToolbarItemGroup(placement: .navigationBarTrailing) {
+                Button { showFinder = true } label: { Image(systemName: "magnifyingglass") }
                 NavigationLink(value: Route.links(title: "알림", url: Arca.notificationURL)) {
                     Image(systemName: "bell.fill")
                 }
             }
         }
+        .sheet(isPresented: $showMenu) {
+            SideMenuView(onRoute: { router.path.append($0) },
+                         onWeb: { web = IdentifiedURL($0) },
+                         onSettings: { showSettings = true })
+                .environmentObject(store)
+        }
+        .sheet(isPresented: $showFinder) {
+            ChannelFinderView(known: finderChannels) { router.path.append(Route.channel($0)) }
+        }
+        .sheet(isPresented: $showSettings) { SettingsView().environmentObject(store) }
+        .sheet(item: $web, onDismiss: { Task { await vm.load(store: store) } }) { WebSheet(url: $0.url, title: "아카라이브") }
         .refreshable { await vm.load(store: store) }
         .task { if vm.data == nil { await vm.load(store: store) } }
         .sheet(isPresented: $showLogin, onDismiss: { Task { await vm.load(store: store) } }) {
@@ -237,6 +266,29 @@ final class NotificationsViewModel: ObservableObject {
     @Published var loaded = false
     @Published var error: String?
     @Published var challenge: IdentifiedURL?
+    @Published var marking = false
+
+    /// 모두 읽음: 숨은 페이지에서 사이트 API(DELETE /api/notification)를 불러요
+    func markAllRead() async -> Bool {
+        marking = true
+        defer { marking = false }
+        let live = LivePage(url: Arca.url("/u/notification"))
+        await live.start()
+        defer { live.stop() }
+        let r = await live.perform("""
+            try {
+              var t = document.querySelector('meta[name=csrf-token]');
+              var h = {'X-Requested-With': 'XMLHttpRequest'};
+              if (t) h['X-CSRF-Token'] = t.content;
+              var res = await fetch('/api/notification', {method: 'DELETE', credentials: 'include', headers: h});
+              return res.status;
+            } catch (e) { return -1; }
+            """)
+        let ok = ((r as? Int) ?? Int((r as? Double) ?? -1)) / 100 == 2
+        if ok { items = items.map { $0.markedRead() } }
+        await load()
+        return ok
+    }
 
     func load() async {
         isLoading = true
@@ -253,25 +305,89 @@ final class NotificationsViewModel: ObservableObject {
     }
 }
 
+extension NotificationsView {
+    static func icon(_ kind: String) -> String {
+        switch kind {
+        case "comment": return "bubble.left.fill"
+        case "mention": return "at"
+        case "post": return "doc.text.fill"
+        default: return "bell.fill"
+        }
+    }
+
+    fileprivate func flash(_ text: String) {
+        withAnimation { toast = text }
+        Task {
+            try? await Task.sleep(nanoseconds: 2_200_000_000)
+            await MainActor.run { withAnimation { if toast == text { toast = nil } } }
+        }
+    }
+}
+
 struct NotificationsView: View {
     @StateObject private var vm = NotificationsViewModel()
     @State private var web: IdentifiedURL?
+    @State private var filter = "all"
+    @State private var toast: String?
+
+    private static let filters: [(String, String)] = [("all", "전체"), ("comment", "댓글"), ("mention", "호출"), ("post", "새 글"), ("etc", "기타")]
+
+    private var shown: [NotificationItem] {
+        filter == "all" ? vm.items : vm.items.filter { $0.kind == filter }
+    }
+
+    private func count(_ k: String) -> Int {
+        (k == "all" ? vm.items : vm.items.filter { $0.kind == k }).filter { !$0.isRead }.count
+    }
+
+    private var filterBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(Self.filters, id: \.0) { f in
+                    let on = filter == f.0
+                    let c = count(f.0)
+                    Button { withAnimation(.easeOut(duration: 0.15)) { filter = f.0 } } label: {
+                        HStack(spacing: 4) {
+                            Text(f.1)
+                            if c > 0 { Text("\(c)").font(.caption2.weight(.bold)).foregroundStyle(on ? Color.white.opacity(0.9) : Color.accentColor) }
+                        }
+                        .font(.subheadline.weight(on ? .semibold : .regular))
+                        .padding(.horizontal, 14).padding(.vertical, 7)
+                        .background(Capsule().fill(on ? Color.accentColor : Color.clear))
+                        .overlay(Capsule().stroke(on ? Color.clear : Color.secondary.opacity(0.35)))
+                        .foregroundStyle(on ? Color.white : Color.primary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 16).padding(.vertical, 8)
+        }
+    }
 
     var body: some View {
         List {
-            ForEach(vm.items) { n in
+            filterBar
+                .listRowInsets(EdgeInsets())
+                .listRowSeparator(.hidden)
+            ForEach(shown) { n in
                 let content = HStack(alignment: .top, spacing: 10) {
                     Circle()
                         .fill(n.isRead ? Color.clear : Color.accentColor)
                         .frame(width: 8, height: 8)
                         .padding(.top, 7)
                     VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            Image(systemName: Self.icon(n.kind)).font(.caption).foregroundStyle(Color.accentColor)
+                            if let u = n.username, !u.isEmpty {
+                                Text(u).font(.caption.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
+                            }
+                            Text(Arca.relativeTime(n.date, fallback: ""))
+                                .font(.caption2).foregroundStyle(.secondary)
+                        }
                         Text(n.title)
                             .font(.subheadline)
                             .foregroundStyle(n.isRead ? Color.secondary : Color.primary)
                             .lineLimit(3)
-                        Text(Arca.relativeTime(n.date, fallback: ""))
-                            .font(.caption2).foregroundStyle(.secondary)
                     }
                 }
                 if let url = n.url, let route = Route(arcaURL: url) {
@@ -284,6 +400,12 @@ struct NotificationsView: View {
             }
             if vm.isLoading && vm.items.isEmpty {
                 HStack { Spacer(); ProgressView(); Spacer() }.listRowSeparator(.hidden)
+            }
+            if vm.loaded && !vm.isLoading && !vm.items.isEmpty && shown.isEmpty {
+                Text("이 종류의 알림은 없어요 (๑•́ ₃ •̀๑)")
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity).padding(.vertical, 30)
+                    .listRowSeparator(.hidden)
             }
             if vm.loaded && !vm.isLoading && vm.items.isEmpty {
                 VStack(spacing: 10) {
@@ -306,8 +428,29 @@ struct NotificationsView: View {
         .refreshable { await vm.load() }
         .task { if !vm.loaded { await vm.load() } }
         .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
+            ToolbarItemGroup(placement: .navigationBarTrailing) {
+                if vm.items.contains(where: { !$0.isRead }) {
+                    Button {
+                        Task {
+                            let ok = await vm.markAllRead()
+                            flash(ok ? "모두 읽음으로 표시했어요 ✅" : "읽음 처리에 실패했어요. 웹에서 해 주세요")
+                        }
+                    } label: {
+                        if vm.marking { ProgressView() } else { Text("모두 읽기") }
+                    }
+                    .disabled(vm.marking)
+                }
                 Button { web = IdentifiedURL(Arca.notificationURL) } label: { Image(systemName: "globe") }
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if let toast {
+                Text(toast)
+                    .font(.subheadline.weight(.medium))
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    .background(.regularMaterial, in: Capsule())
+                    .padding(.bottom, 24)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
         .sheet(item: $web, onDismiss: { Task { await vm.load() } }) { WebSheet(url: $0.url, title: "알림") }

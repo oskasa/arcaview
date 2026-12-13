@@ -160,6 +160,11 @@ final class LivePage: NSObject, WKNavigationDelegate, WKUIDelegate {
         return href.flatMap { $0.isEmpty ? nil : URL(string: $0) }
     }
 
+    /// 사이트 스크립트가 다 뜬 뒤에 JS 실행 (알림 모두 읽기 등)
+    func perform(_ body: String) async -> Any? {
+        await js(body)
+    }
+
     // MARK: 내부
 
     /// 동작 실행 → 잠깐 기다림 → 사이트가 띄운 안내(알림창/토스트/모달)를 모아서 돌려줘요.

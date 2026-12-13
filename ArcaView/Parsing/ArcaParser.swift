@@ -89,7 +89,27 @@ enum ArcaParser {
                 categories.append(ChannelCategory(name: label, value: value))
             }
         }
-        return ChannelPage(posts: posts, notices: notices,
+        var info: ChannelInfo?
+        if let bt = try doc.select(".board-title").first() {
+            func link(_ sel: String) throws -> (URL?, Bool) {
+                guard let a = try bt.select(sel).first() else { return (nil, false) }
+                return (Arca.resolve(try a.attr("href")), a.hasClass("active"))
+            }
+            let sub = try link("a.subscribe-btn")
+            let noti = try link("a.notificate-btn")
+            let lines = try bt.select(".description > div").array().map { try $0.text() }.filter { !$0.isEmpty }
+            var wiki: URL?
+            for a in try bt.select(".buttons a[href]") {
+                if try a.text().contains("위키") { wiki = Arca.resolve(try a.attr("href")) }
+            }
+            var icon: URL?
+            if let img = try bt.select("img.channel-icon").first() { icon = Arca.resolve(try img.attr("src")) }
+            info = ChannelInfo(icon: icon, wikiURL: wiki, subscribeURL: sub.0, subscribed: sub.1,
+                               notifyURL: noti.0, notified: noti.1,
+                               stats: lines.first, about: lines.count > 1 ? lines[1] : nil)
+        }
+
+        return ChannelPage(posts: posts, notices: notices, info: info,
                            channelName: name.isEmpty ? nil : cleanChannelName(name), categories: categories)
     }
 
@@ -214,9 +234,12 @@ enum ArcaParser {
         let doc = try SwiftSoup.parse(html, "https://arca.live")
         let loggedIn = try !doc.select("a[href*=/u/logout]").isEmpty()
         var nickname: String?
+        var points: String?
         if loggedIn, let a = try doc.select(".user-menu-parent a[href*=/u/@]").first() {
             let t = try a.text().trimmingCharacters(in: .whitespacesAndNewlines)
             nickname = t.isEmpty ? nil : t
+            let menu = try doc.select(".user-menu-parent").first()?.text() ?? ""
+            if let r = menu.range(of: #"[\d,]+\s*ⓟ"#, options: .regularExpression) { points = String(menu[r]) }
         }
 
         var subscribed: [ChannelLink] = []
@@ -271,7 +294,7 @@ enum ArcaParser {
             if !posts.isEmpty { boxes.append(SummaryBox(channel: channel, posts: posts)) }
         }
 
-        return HomeData(loggedIn: loggedIn, nickname: nickname, subscribed: subscribed,
+        return HomeData(loggedIn: loggedIn, nickname: nickname, points: points, subscribed: subscribed,
                         mainChannels: mainChannels, boxes: boxes)
     }
 
@@ -288,7 +311,14 @@ enum ArcaParser {
             if let t = n["time"] as? String { date = parseDate(t) }
             else if let t = n["time"] as? Double { date = Date(timeIntervalSince1970: t > 1e11 ? t / 1000 : t) }
             let id = (n["id"].map { "\($0)" }) ?? UUID().uuidString
-            return NotificationItem(id: id, title: (n["title"] as? String) ?? "", url: link,
+            let title = (n["title"] as? String) ?? ""
+            let raw = ((n["type"] as? String) ?? (n["category"] as? String) ?? "").lowercased()
+            let kind: String
+            if raw.contains("mention") || raw.contains("call") || title.contains("호출") || title.contains("언급") { kind = "mention" }
+            else if raw.contains("comment") || raw.contains("reply") || title.contains("댓글") || title.contains("답글") { kind = "comment" }
+            else if raw.contains("article") || raw.contains("post") || title.contains("새 글") || title.contains("새글") { kind = "post" }
+            else { kind = "etc" }
+            return NotificationItem(id: id, username: n["username"] as? String, kind: kind, title: title, url: link,
                                     date: date, isRead: (n["isRead"] as? Bool) ?? false)
         }
     }

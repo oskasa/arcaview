@@ -16,6 +16,10 @@ final class ChannelViewModel: ObservableObject {
     @Published var searchTarget = "all"
     /// 정렬: "", rating, rating72, ratingAll, commentCount, recentComment
     @Published var sort = ""
+    /// 추천컷: "", 5, 10, 20, 30, 50, 70, 100
+    @Published var cut = ""
+    @Published var info: ChannelInfo?
+    @Published var toast: String?
     @Published var notices: [PostSummary] = []
 
     private var page = 1
@@ -30,6 +34,7 @@ final class ChannelViewModel: ObservableObject {
         if bestOnly { items.append(URLQueryItem(name: "mode", value: "best")) }
         if let category { items.append(URLQueryItem(name: "category", value: category)) }
         if !sort.isEmpty { items.append(URLQueryItem(name: "sort", value: sort)) }
+        if !cut.isEmpty { items.append(URLQueryItem(name: "cut", value: cut)) }
         let q = searchText.trimmingCharacters(in: .whitespaces)
         if !q.isEmpty {
             items.append(URLQueryItem(name: "target", value: searchTarget))
@@ -50,6 +55,29 @@ final class ChannelViewModel: ObservableObject {
     func loadMore() async {
         guard !isLoading, !reachedEnd, error == nil else { return }
         await load(page: page + 1, reset: false)
+    }
+
+    /// 구독 / 알림 버튼 (사이트 버튼 주소를 그대로 열어요)
+    func toggle(_ which: String) async {
+        let url = which == "subscribe" ? info?.subscribeURL : info?.notifyURL
+        guard let url else { flash("로그인이 필요해요"); return }
+        let before = which == "subscribe" ? info?.subscribed : info?.notified
+        _ = try? await PageLoader.shared.html(for: url)
+        await reload()
+        let after = which == "subscribe" ? info?.subscribed : info?.notified
+        if which == "subscribe" {
+            flash(after == true ? "✅ 구독했어요" : (before == true ? "구독을 취소했어요" : "구독 상태를 확인해 주세요"))
+        } else {
+            flash(after == true ? "🔔 새 글 알림을 켰어요" : (before == true ? "알림을 껐어요" : "알림 상태를 확인해 주세요"))
+        }
+    }
+
+    func flash(_ text: String) {
+        toast = text
+        Task {
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            if toast == text { toast = nil }
+        }
     }
 
     /// 카테고리 탭을 옆으로 넘기기 (+1 오른쪽, -1 왼쪽)
@@ -79,6 +107,7 @@ final class ChannelViewModel: ObservableObject {
             page = target
             if let n = result.channelName { channelName = n }
             if reset && !result.notices.isEmpty { notices = result.notices }
+            if let i = result.info { info = i }
             if !result.categories.isEmpty && (categories.isEmpty || category == nil) {
                 categories = result.categories
             }
@@ -106,6 +135,11 @@ struct ChannelView: View {
     var body: some View {
         ScrollViewReader { proxy in
             List {
+                if let info = vm.info {
+                    channelHeader(info)
+                        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 4, trailing: 16))
+                        .listRowSeparator(.hidden)
+                }
                 if vm.categories.count > 1 {
                     categoryBar
                         .id("top")
@@ -114,13 +148,13 @@ struct ChannelView: View {
                 } else {
                     Color.clear.frame(height: 1).id("top").listRowSeparator(.hidden)
                 }
-                if !vm.searchText.isEmpty || !vm.sort.isEmpty {
+                if !vm.searchText.isEmpty || !vm.sort.isEmpty || !vm.cut.isEmpty {
                     HStack(spacing: 8) {
                         Image(systemName: "line.3.horizontal.decrease.circle.fill").foregroundStyle(Color.accentColor)
                         Text(filterSummary).font(.subheadline).lineLimit(1)
                         Spacer()
                         Button("초기화") {
-                            vm.searchText = ""; vm.sort = ""; vm.searchTarget = "all"
+                            vm.searchText = ""; vm.sort = ""; vm.cut = ""; vm.searchTarget = "all"
                             Task { await vm.reload() }
                         }
                         .font(.subheadline.weight(.semibold))
@@ -175,6 +209,16 @@ struct ChannelView: View {
             .overlay(alignment: .bottom) {
                 floatingBar(proxy: proxy)
             }
+            .overlay(alignment: .top) {
+                if let t = vm.toast {
+                    Text(t)
+                        .font(.callout.weight(.medium))
+                        .padding(.horizontal, 16).padding(.vertical, 10)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .padding(.top, 8)
+                        .transition(.opacity)
+                }
+            }
         }
         .navigationTitle(vm.channelName ?? vm.channel.name)
         .navigationBarTitleDisplayMode(.inline)
@@ -222,10 +266,68 @@ struct ChannelView: View {
         var parts: [String] = []
         if !vm.searchText.isEmpty { parts.append("\"\(vm.searchText)\" · \(SearchOptions.targetName(vm.searchTarget))") }
         if !vm.sort.isEmpty { parts.append(SearchOptions.sortName(vm.sort)) }
+        if !vm.cut.isEmpty { parts.append("추천 \(vm.cut)개 이상") }
         return parts.joined(separator: " · ")
     }
 
+    private func channelHeader(_ info: ChannelInfo) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                ChannelIcon(name: vm.channelName ?? vm.channel.name, icon: info.icon, size: 48)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(vm.channelName ?? vm.channel.name).font(.headline)
+                    if let stats = info.stats {
+                        Text(stats).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            if let about = info.about {
+                Text(about).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+            }
+            HStack(spacing: 8) {
+                headerButton(info.subscribed ? "구독 중" : "구독", info.subscribed ? "checkmark" : "plus", on: info.subscribed) {
+                    Task { await vm.toggle("subscribe") }
+                }
+                headerButton(info.notified ? "알림 중" : "알림", info.notified ? "bell.fill" : "bell", on: info.notified) {
+                    Task { await vm.toggle("notify") }
+                }
+                if let wiki = info.wikiURL {
+                    headerButton("채널 위키", "book.fill", on: false) { web = IdentifiedURL(wiki) }
+                }
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func headerButton(_ title: String, _ icon: String, on: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon)
+                .font(.subheadline.weight(.semibold))
+                .padding(.horizontal, 12).padding(.vertical, 7)
+                .foregroundStyle(on ? Color.white : Color.accentColor)
+                .background {
+                    if on { Capsule().fill(Color.accentColor) }
+                    else { Capsule().strokeBorder(Color.accentColor.opacity(0.7), lineWidth: 1.2) }
+                }
+        }
+        .buttonStyle(.plain)
+    }
+
     private var categoryBar: some View {
+        HStack(spacing: 0) {
+            categoryChips
+            Button { showSearch = true } label: {
+                Image(systemName: "line.3.horizontal.decrease.circle")
+                    .font(.title3)
+                    .foregroundStyle(!vm.sort.isEmpty || !vm.cut.isEmpty ? Color.accentColor : Color.secondary)
+                    .padding(.horizontal, 12)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private var categoryChips: some View {
         ScrollViewReader { p in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
@@ -311,6 +413,9 @@ enum SearchOptions {
         ("", "최신순"), ("rating", "추천순 (24시간)"), ("rating72", "추천순 (3일)"),
         ("ratingAll", "추천순 (전체)"), ("commentCount", "댓글 많은 순 (3일)"), ("recentComment", "최근 댓글순"),
     ]
+    static let cuts: [(String, String)] = [
+        ("", "없음"), ("5", "5+"), ("10", "10+"), ("20", "20+"), ("30", "30+"), ("50", "50+"), ("70", "70+"), ("100", "100+"),
+    ]
     static func targetName(_ v: String) -> String { targets.first { $0.0 == v }?.1 ?? "전체" }
     static func sortName(_ v: String) -> String { sorts.first { $0.0 == v }?.1 ?? "최신순" }
 }
@@ -327,6 +432,7 @@ struct SearchSheet: View {
     @State private var category: String?
     @State private var bestOnly = false
     @State private var sort = ""
+    @State private var cut = ""
 
     var body: some View {
         NavigationStack {
@@ -366,6 +472,10 @@ struct SearchSheet: View {
 
                     section("정렬") {
                         chips(SearchOptions.sorts.map { ($0.0 as String?, $0.1) }, selected: sort) { sort = $0 ?? "" }
+                    }
+
+                    section("추천컷") {
+                        chips(SearchOptions.cuts.map { ($0.0 as String?, $0.1) }, selected: cut) { cut = $0 ?? "" }
                     }
 
                     if !store.recentSearches.isEmpty {
@@ -417,7 +527,8 @@ struct SearchSheet: View {
                 category = vm.category
                 bestOnly = vm.bestOnly
                 sort = vm.sort
-                focused = true
+                cut = vm.cut
+                focused = vm.searchText.isEmpty
             }
         }
     }
@@ -429,6 +540,7 @@ struct SearchSheet: View {
         vm.category = category
         vm.bestOnly = bestOnly
         vm.sort = sort
+        vm.cut = cut
         dismiss()
         Task { await vm.reload() }
     }
@@ -561,7 +673,7 @@ struct PostRow: View {
             if showThumbnail, let thumb = post.thumbnail {
                 RemoteImage(url: thumb)
                     .frame(width: 60, height: 60)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .clipped()
             }
         }
         .padding(.vertical, 3)

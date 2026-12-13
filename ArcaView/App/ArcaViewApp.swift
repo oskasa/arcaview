@@ -8,6 +8,7 @@ struct ArcaViewApp: App {
         WindowGroup {
             MainTabView()
                 .environmentObject(store)
+                .preferredColorScheme(store.colorScheme)
         }
     }
 }

@@ -35,9 +35,22 @@ struct ChannelCategory: Identifiable, Hashable {
     var id: String { value ?? "" }
 }
 
+/// 채널 머리말: 아이콘, 위키, 구독/알림 버튼, 구독자 수
+struct ChannelInfo {
+    var icon: URL?
+    var wikiURL: URL?
+    var subscribeURL: URL?
+    var subscribed: Bool
+    var notifyURL: URL?
+    var notified: Bool
+    var stats: String?
+    var about: String?
+}
+
 struct ChannelPage {
     var posts: [PostSummary]
     var notices: [PostSummary]
+    var info: ChannelInfo?
     var channelName: String?
     var categories: [ChannelCategory]
 }
@@ -49,10 +62,16 @@ struct Emoticon: Hashable {
 
 struct NotificationItem: Identifiable, Hashable {
     let id: String
+    let username: String?
+    let kind: String
     let title: String
     let url: URL?
     let date: Date?
     let isRead: Bool
+
+    func markedRead() -> NotificationItem {
+        NotificationItem(id: id, username: username, kind: kind, title: title, url: url, date: date, isRead: true)
+    }
 }
 
 struct PostDetail {
@@ -86,6 +105,7 @@ struct Comment: Identifiable {
 struct HomeData {
     var loggedIn: Bool
     var nickname: String?
+    var points: String?
     var subscribed: [ChannelLink]
     var mainChannels: [ChannelLink]
     var boxes: [SummaryBox]

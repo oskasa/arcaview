@@ -86,6 +86,7 @@ struct PostView: View {
     @State private var toast: String?
     @State private var busy = false
     @State private var scrapped: Bool?
+    @State private var commentMenu: CommentMenuTarget?
 
     init(channel: String, postID: String, initialTitle: String?) {
         _vm = StateObject(wrappedValue: PostViewModel(channel: channel, postID: postID))
@@ -204,6 +205,20 @@ struct PostView: View {
             }
             .presentationDetents([.medium, .large])
         }
+        .confirmationDialog(commentMenu.map { "\($0.author)님의 댓글" } ?? "",
+                            isPresented: Binding(get: { commentMenu != nil }, set: { if !$0 { commentMenu = nil } }),
+                            titleVisibility: .visible,
+                            presenting: commentMenu) { m in
+            Button("답글 쓰기") { compose = ComposeTarget(replyTo: m.id, author: m.author) }
+            if !m.text.isEmpty {
+                Button("댓글 복사") { UIPasteboard.general.string = m.text; show("댓글을 복사했어요 📋") }
+            }
+            Button("댓글 링크 복사") {
+                UIPasteboard.general.string = vm.url.absoluteString + "#c_" + m.id
+                show("링크를 복사했어요 🔗")
+            }
+            Button("신고", role: .destructive) { web = IdentifiedURL(Arca.url("/reports/submit/comment/\(m.id)")) }
+        }
         .sheet(item: $vm.challenge, onDismiss: reloadAll) {
             WebSheet(url: $0.url, title: "인증하고 닫아주세요")
         }
@@ -225,6 +240,10 @@ struct PostView: View {
             web = IdentifiedURL(Arca.url("/reports/submit/article/\(vm.postID)"))
         case "reply":
             compose = ComposeTarget(replyTo: action["id"] as? String, author: action["author"] as? String)
+        case "commentMenu":
+            commentMenu = CommentMenuTarget(id: action["id"] as? String ?? "",
+                                            author: action["author"] as? String ?? "",
+                                            text: action["text"] as? String ?? "")
         case "emoticon":
             let id = action["id"] as? String ?? ""
             Task { await openEmoticon(id: id, src: action["src"] as? String) }
@@ -312,6 +331,12 @@ struct PostView: View {
             if toast == current { withAnimation { toast = nil } }
         }
     }
+}
+
+struct CommentMenuTarget: Identifiable {
+    let id: String
+    let author: String
+    let text: String
 }
 
 struct ComposeTarget: Identifiable {

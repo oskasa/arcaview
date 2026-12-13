@@ -36,8 +36,8 @@ enum ArticleTemplate {
 
         .body { padding:18px 16px 10px; }
         .body * { max-width:100% !important; }
-        .body img, .body video { height:auto !important; border-radius:12px; }
-        .body iframe { width:100% !important; aspect-ratio:16/9; height:auto !important; border:0; border-radius:12px; }
+        .body img, .body video { height:auto !important; }
+        .body iframe { width:100% !important; aspect-ratio:16/9; height:auto !important; border:0; }
         .body p { margin:0 0 .35em; }
         .body table { display:block; overflow-x:auto; }
         @media (prefers-color-scheme: dark) {
@@ -67,7 +67,8 @@ enum ArticleTemplate {
         .cmeta .rbtn { color:var(--accent); font-size:1.15em; padding:2px 6px; }
         .ctext { margin-top:6px; font-size:.95em; white-space:pre-wrap; }
         .emos { display:flex; flex-wrap:wrap; gap:4px; margin-top:6px; }
-        .emoticon { width:100px; height:100px; object-fit:contain; border-radius:8px; }
+        .emoticon { width:100px; height:100px; object-fit:contain; }
+        .cmeta .mbtn { color:var(--sub); font-size:1.1em; padding:2px 4px; letter-spacing:1px; }
         .ctime { color:var(--sub); font-size:.75em; margin-top:6px; }
         .empty, .loading { color:var(--sub); padding:22px 0; text-align:center; font-size:.88em; }
         </style>
@@ -111,6 +112,13 @@ enum ArticleTemplate {
           if (emo) { e.preventDefault(); act({type:'emoticon', id: emo.dataset.id || '', src: emo.currentSrc || emo.src}); return; }
           var rep = t.closest && t.closest('.rbtn');
           if (rep) { e.preventDefault(); act({type:'reply', id: rep.dataset.id, author: rep.dataset.author}); return; }
+          var mb = t.closest && t.closest('.mbtn');
+          if (mb) {
+            e.preventDefault();
+            var box = mb.closest('.comment'); var tx = box && box.querySelector('.ctext');
+            act({type:'commentMenu', id: mb.dataset.id, author: mb.dataset.author, text: tx ? tx.innerText : ''});
+            return;
+          }
           var img = t.closest && t.closest('.body img');
           if (!img || img.classList.contains('arca-emoticon')) return;
           e.preventDefault(); e.stopPropagation();
@@ -142,7 +150,8 @@ enum ArticleTemplate {
             html += """
             <div class="comment\(c.depth > 0 ? " reply" : "")" id="\(esc(c.id))">
               <div class="cmeta">\(avatar)<span class="name">\(esc(c.author))</span><span class="sp"></span>
-                <button class="rbtn" data-id="\(esc(cid))" data-author="\(esc(c.author))">↩︎</button></div>
+                <button class="rbtn" data-id="\(esc(cid))" data-author="\(esc(c.author))">↩︎</button>
+                <button class="mbtn" data-id="\(esc(cid))" data-author="\(esc(c.author))">⋯</button></div>
               \(body)
               <div class="ctime">\(esc(Arca.relativeTime(c.date, fallback: "")))</div>
             </div>
