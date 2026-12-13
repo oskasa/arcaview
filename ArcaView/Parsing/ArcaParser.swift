@@ -10,9 +10,11 @@ enum ArcaParser {
     static func parseList(html: String, channel: String) throws -> ChannelPage {
         let doc = try SwiftSoup.parse(html, "https://arca.live")
         var posts: [PostSummary] = []
+        var notices: [PostSummary] = []
 
         for row in try doc.select(".list-table .vrow, .article-list .vrow") {
-            if row.hasClass("notice") || row.hasClass("head") || row.hasClass("notice-service") { continue }
+            if row.hasClass("head") || row.hasClass("notice-service") { continue }
+            let isNotice = row.hasClass("notice")
 
             // 링크: 일반 채널은 a.vrow 자체, 핫딜 같은 하이브리드 목록은 안쪽 a.title
             var href = row.tagName() == "a" ? try row.attr("href") : ""
@@ -51,7 +53,7 @@ enum ArcaParser {
                 extra = delivery.isEmpty ? price : "\(price) · 배송 \(delivery)"
             }
 
-            posts.append(PostSummary(
+            let summary = (PostSummary(
                 id: ref.id,
                 channel: ref.channel,
                 title: title,
@@ -67,6 +69,7 @@ enum ArcaParser {
                 extra: extra,
                 isBest: try !row.select("[class*=star]").isEmpty()
             ))
+            if isNotice { notices.append(summary) } else { posts.append(summary) }
         }
 
         var name = try doc.select(".board-title .title").first()?.attr("data-channel-name") ?? ""
@@ -86,7 +89,8 @@ enum ArcaParser {
                 categories.append(ChannelCategory(name: label, value: value))
             }
         }
-        return ChannelPage(posts: posts, channelName: name.isEmpty ? nil : cleanChannelName(name), categories: categories)
+        return ChannelPage(posts: posts, notices: notices,
+                           channelName: name.isEmpty ? nil : cleanChannelName(name), categories: categories)
     }
 
     // MARK: - 글 본문 + 댓글

@@ -12,6 +12,11 @@ final class ChannelViewModel: ObservableObject {
     @Published var category: String?
     @Published var bestOnly = false
     @Published var searchText = ""
+    /// 검색 기준: all, title_content, title, content, nickname, comment
+    @Published var searchTarget = "all"
+    /// 정렬: "", rating, rating72, ratingAll, commentCount, recentComment
+    @Published var sort = ""
+    @Published var notices: [PostSummary] = []
 
     private var page = 1
     private var reachedEnd = false
@@ -24,9 +29,10 @@ final class ChannelViewModel: ObservableObject {
         var items: [URLQueryItem] = []
         if bestOnly { items.append(URLQueryItem(name: "mode", value: "best")) }
         if let category { items.append(URLQueryItem(name: "category", value: category)) }
+        if !sort.isEmpty { items.append(URLQueryItem(name: "sort", value: sort)) }
         let q = searchText.trimmingCharacters(in: .whitespaces)
         if !q.isEmpty {
-            items.append(URLQueryItem(name: "target", value: "all"))
+            items.append(URLQueryItem(name: "target", value: searchTarget))
             items.append(URLQueryItem(name: "keyword", value: q))
         }
         if page > 1 { items.append(URLQueryItem(name: "p", value: String(page))) }
@@ -72,6 +78,7 @@ final class ChannelViewModel: ObservableObject {
             posts += fresh
             page = target
             if let n = result.channelName { channelName = n }
+            if reset && !result.notices.isEmpty { notices = result.notices }
             if !result.categories.isEmpty && (categories.isEmpty || category == nil) {
                 categories = result.categories
             }
@@ -89,6 +96,8 @@ struct ChannelView: View {
     @State private var web: IdentifiedURL?
     @State private var safari: IdentifiedURL?
     @State private var showSearch = false
+    @State private var showNotices = false
+    @EnvironmentObject private var router: Router
 
     init(channel: Channel) {
         _vm = StateObject(wrappedValue: ChannelViewModel(channel: channel))
@@ -105,13 +114,17 @@ struct ChannelView: View {
                 } else {
                     Color.clear.frame(height: 1).id("top").listRowSeparator(.hidden)
                 }
-                if !vm.searchText.isEmpty {
-                    HStack {
-                        Label("\"\(vm.searchText)\" 검색 결과", systemImage: "magnifyingglass")
-                            .font(.subheadline)
+                if !vm.searchText.isEmpty || !vm.sort.isEmpty {
+                    HStack(spacing: 8) {
+                        Image(systemName: "line.3.horizontal.decrease.circle.fill").foregroundStyle(Color.accentColor)
+                        Text(filterSummary).font(.subheadline).lineLimit(1)
                         Spacer()
-                        Button("지우기") { vm.searchText = ""; Task { await vm.reload() } }
-                            .font(.subheadline)
+                        Button("초기화") {
+                            vm.searchText = ""; vm.sort = ""; vm.searchTarget = "all"
+                            Task { await vm.reload() }
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .buttonStyle(.borderless)
                     }
                     .listRowSeparator(.hidden)
                 }
@@ -189,15 +202,27 @@ struct ChannelView: View {
         .sheet(item: $web, onDismiss: { Task { await vm.reload() } }) { WebSheet(url: $0.url, title: vm.channelName ?? "아카라이브") }
         .sheet(item: $safari) { SafariView(url: $0.url).ignoresSafeArea() }
         .sheet(isPresented: $showSearch) {
-            SearchSheet(text: vm.searchText) { q in
-                vm.searchText = q
-                Task { await vm.reload() }
+            SearchSheet(vm: vm)
+                .environmentObject(store)
+                .presentationDetents([.large])
+        }
+        .sheet(isPresented: $showNotices) {
+            NoticeSheet(notices: vm.notices) { post in
+                showNotices = false
+                router.path.append(Route.post(channel: post.channel, id: post.id, title: post.title))
             }
-            .presentationDetents([.height(220)])
+            .presentationDetents([.medium, .large])
         }
         .sheet(item: $vm.challenge, onDismiss: { Task { await vm.reload() } }) {
             WebSheet(url: $0.url, title: "인증하고 닫아주세요")
         }
+    }
+
+    private var filterSummary: String {
+        var parts: [String] = []
+        if !vm.searchText.isEmpty { parts.append("\"\(vm.searchText)\" · \(SearchOptions.targetName(vm.searchTarget))") }
+        if !vm.sort.isEmpty { parts.append(SearchOptions.sortName(vm.sort)) }
+        return parts.joined(separator: " · ")
     }
 
     private var categoryBar: some View {
@@ -250,6 +275,7 @@ struct ChannelView: View {
                 vm.bestOnly.toggle()
                 Task { await vm.reload() }
             }
+            barButton("공지", "megaphone.fill", on: false) { showNotices = true }
             barButton("검색", "magnifyingglass", on: !vm.searchText.isEmpty) { showSearch = true }
             barButton("글쓰기", "square.and.pencil", on: false) {
                 web = IdentifiedURL(Arca.writeURL(vm.channel.slug))
@@ -276,31 +302,222 @@ struct ChannelView: View {
     }
 }
 
+enum SearchOptions {
+    static let targets: [(String, String)] = [
+        ("all", "전체"), ("title_content", "제목+내용"), ("title", "제목"),
+        ("content", "내용"), ("nickname", "글쓴이"), ("comment", "댓글"),
+    ]
+    static let sorts: [(String, String)] = [
+        ("", "최신순"), ("rating", "추천순 (24시간)"), ("rating72", "추천순 (3일)"),
+        ("ratingAll", "추천순 (전체)"), ("commentCount", "댓글 많은 순 (3일)"), ("recentComment", "최근 댓글순"),
+    ]
+    static func targetName(_ v: String) -> String { targets.first { $0.0 == v }?.1 ?? "전체" }
+    static func sortName(_ v: String) -> String { sorts.first { $0.0 == v }?.1 ?? "최신순" }
+}
+
+/// 검색: 검색어 + 기준 + 카테고리 + 개념글 + 정렬 + 최근 검색어
 struct SearchSheet: View {
-    @State var text: String
-    let onSearch: (String) -> Void
+    @ObservedObject var vm: ChannelViewModel
+    @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
     @FocusState private var focused: Bool
 
+    @State private var text = ""
+    @State private var target = "all"
+    @State private var category: String?
+    @State private var bestOnly = false
+    @State private var sort = ""
+
     var body: some View {
         NavigationStack {
-            VStack(spacing: 14) {
-                TextField("채널 안에서 검색", text: $text)
-                    .textFieldStyle(.roundedBorder)
-                    .focused($focused)
-                    .submitLabel(.search)
-                    .onSubmit { onSearch(text); dismiss() }
-                Button {
-                    onSearch(text); dismiss()
-                } label: {
-                    Label("검색", systemImage: "magnifyingglass").frame(maxWidth: .infinity)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                        TextField("\(vm.channelName ?? vm.channel.name)에서 검색", text: $text)
+                            .focused($focused)
+                            .submitLabel(.search)
+                            .onSubmit(run)
+                        if !text.isEmpty {
+                            Button { text = "" } label: {
+                                Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 14).padding(.vertical, 11)
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(focused ? Color.accentColor : Color.primary.opacity(0.15), lineWidth: 1.5))
+
+                    section("검색 기준") {
+                        chips(SearchOptions.targets.map { ($0.0 as String?, $0.1) }, selected: target) { target = $0 ?? "all" }
+                    }
+
+                    if vm.categories.count > 1 {
+                        section("카테고리") {
+                            chips(vm.categories.map { ($0.value, $0.name) }, selected: category) { category = $0 }
+                        }
+                    }
+
+                    section("보기") {
+                        chips([("all", "전체글"), ("best", "개념글만")], selected: bestOnly ? "best" : "all") {
+                            bestOnly = $0 == "best"
+                        }
+                    }
+
+                    section("정렬") {
+                        chips(SearchOptions.sorts.map { ($0.0 as String?, $0.1) }, selected: sort) { sort = $0 ?? "" }
+                    }
+
+                    if !store.recentSearches.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Text("최근 검색어").font(.subheadline.weight(.semibold))
+                                Spacer()
+                                Button("전체 삭제") { store.recentSearches = [] }
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            ForEach(store.recentSearches, id: \.self) { q in
+                                HStack {
+                                    Button {
+                                        text = q
+                                        run()
+                                    } label: {
+                                        HStack(spacing: 10) {
+                                            Image(systemName: "clock.arrow.circlepath").foregroundStyle(.tertiary)
+                                            Text(q).foregroundStyle(.primary)
+                                            Spacer()
+                                        }
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    Button {
+                                        store.recentSearches.removeAll { $0 == q }
+                                    } label: {
+                                        Image(systemName: "xmark").font(.caption).foregroundStyle(.tertiary)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                                .padding(.vertical, 8)
+                                Divider()
+                            }
+                        }
+                    }
                 }
-                .buttonStyle(.borderedProminent)
+                .padding(20)
             }
-            .padding()
             .navigationTitle("검색")
             .navigationBarTitleDisplayMode(.inline)
-            .onAppear { focused = true }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("닫기") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("검색", action: run).fontWeight(.bold) }
+            }
+            .onAppear {
+                text = vm.searchText
+                target = vm.searchTarget
+                category = vm.category
+                bestOnly = vm.bestOnly
+                sort = vm.sort
+                focused = true
+            }
+        }
+    }
+
+    private func run() {
+        store.addRecentSearch(text)
+        vm.searchText = text
+        vm.searchTarget = target
+        vm.category = category
+        vm.bestOnly = bestOnly
+        vm.sort = sort
+        dismiss()
+        Task { await vm.reload() }
+    }
+
+    private func section<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title).font(.subheadline.weight(.semibold))
+            content()
+        }
+    }
+
+    private func chips(_ items: [(String?, String)], selected: String?, pick: @escaping (String?) -> Void) -> some View {
+        FlowLayout(spacing: 8) {
+            ForEach(items, id: \.1) { item in
+                let on = item.0 == selected
+                Button { pick(item.0) } label: {
+                    Text(item.1)
+                        .font(.subheadline.weight(on ? .semibold : .regular))
+                        .padding(.horizontal, 13).padding(.vertical, 7)
+                        .foregroundStyle(on ? Color.white : Color.primary)
+                        .background {
+                            if on {
+                                Capsule().fill(Color.accentColor)
+                            } else {
+                                Capsule().strokeBorder(Color.primary.opacity(0.18), lineWidth: 1)
+                            }
+                        }
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+}
+
+/// 칩을 줄바꿈하며 늘어놓는 간단한 레이아웃
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? .infinity
+        var x: CGFloat = 0, y: CGFloat = 0, rowH: CGFloat = 0, maxX: CGFloat = 0
+        for v in subviews {
+            let s = v.sizeThatFits(.unspecified)
+            if x > 0 && x + s.width > width { x = 0; y += rowH + spacing; rowH = 0 }
+            x += s.width + spacing
+            maxX = max(maxX, x - spacing)
+            rowH = max(rowH, s.height)
+        }
+        return CGSize(width: width.isFinite ? width : maxX, height: y + rowH)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX, y = bounds.minY, rowH: CGFloat = 0
+        for v in subviews {
+            let s = v.sizeThatFits(.unspecified)
+            if x > bounds.minX && x + s.width > bounds.maxX { x = bounds.minX; y += rowH + spacing; rowH = 0 }
+            v.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(s))
+            x += s.width + spacing
+            rowH = max(rowH, s.height)
+        }
+    }
+}
+
+/// 채널 공지 목록
+struct NoticeSheet: View {
+    let notices: [PostSummary]
+    let open: (PostSummary) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if notices.isEmpty {
+                    Text("공지가 없어요").foregroundStyle(.secondary)
+                }
+                ForEach(notices) { n in
+                    Button { open(n) } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(n.title).foregroundStyle(.primary).lineLimit(2)
+                            Text("\(n.author) · \(Arca.relativeTime(n.date, fallback: n.timeText))")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+            .listStyle(.plain)
+            .navigationTitle("공지")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("닫기") { dismiss() } } }
         }
     }
 }

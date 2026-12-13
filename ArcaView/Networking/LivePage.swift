@@ -68,12 +68,45 @@ final class LivePage: NSObject, WKNavigationDelegate, WKUIDelegate {
                           down: counts?.last?.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
-    func scrap() async -> String? {
-        await act("""
+    struct ScrapResult { let message: String?; let scrapped: Bool? }
+
+    /// 스크랩 버튼 글자/모양으로 지금 스크랩된 상태인지 추측해요. 모르면 nil.
+    func scrapState() async -> Bool? {
+        let r = await js("""
+            var b = document.querySelector('#scrapForm button, .scrap-btn');
+            if (!b) return '';
+            return (b.textContent || '') + '|' + b.className + '|' + (b.getAttribute('aria-pressed') || '');
+        """) as? String
+        return Self.parseScrapState(r)
+    }
+
+    static func parseScrapState(_ raw: String?) -> Bool? {
+        guard let raw, !raw.isEmpty else { return nil }
+        let t = raw.replacingOccurrences(of: " ", with: "")
+        if t.contains("취소") || t.contains("스크랩됨") || t.contains("active") || t.contains("scraped") || t.contains("|true") {
+            return true
+        }
+        return false
+    }
+
+    func scrap() async -> ScrapResult {
+        let before = await scrapState()
+        let msg = await act("""
             var b = document.querySelector('#scrapForm button, .scrap-btn');
             if (!b) return 'NOBTN';
             b.click(); return 'OK';
-        """) ?? "스크랩 버튼을 눌렀어요"
+        """)
+        let after = await scrapState()
+        // 1) 사이트가 알려준 말이 있으면 그걸로 판단
+        if let msg {
+            if msg.contains("취소") || msg.contains("해제") { return ScrapResult(message: msg, scrapped: false) }
+            if msg.contains("스크랩") && !msg.contains("못") { return ScrapResult(message: msg, scrapped: true) }
+            return ScrapResult(message: msg, scrapped: after)
+        }
+        // 2) 버튼 상태가 바뀌었으면 그걸로
+        if let after, after != before { return ScrapResult(message: nil, scrapped: after) }
+        // 3) 모르면 이전 상태를 뒤집은 걸로
+        return ScrapResult(message: nil, scrapped: before.map { !$0 })
     }
 
     /// 댓글/답글 쓰기. replyTo는 댓글 번호(c_ 뗀 것)

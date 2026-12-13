@@ -84,7 +84,7 @@ struct HomeView: View {
                             Image(systemName: "chevron.right").foregroundStyle(.tertiary)
                         }
                         .padding(14)
-                        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.accentColor.opacity(0.5), lineWidth: 1.2))
                     }
                     .buttonStyle(.plain)
                     .padding(.horizontal, 16)
@@ -143,7 +143,6 @@ struct HomeView: View {
             }
             .padding(.bottom, 30)
         }
-        .background(Color(.systemGroupedBackground))
         .navigationTitle("아카뷰")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -225,7 +224,7 @@ struct BoxCard: View {
             }
             .padding(.bottom, 2)
         }
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.primary.opacity(0.1), lineWidth: 1))
         .padding(.horizontal, 16)
     }
 }

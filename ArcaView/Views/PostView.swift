@@ -85,6 +85,7 @@ struct PostView: View {
     @State private var compose: ComposeTarget?
     @State private var toast: String?
     @State private var busy = false
+    @State private var scrapped: Bool?
 
     init(channel: String, postID: String, initialTitle: String?) {
         _vm = StateObject(wrappedValue: PostViewModel(channel: channel, postID: postID))
@@ -149,7 +150,9 @@ struct PostView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .navigationBarTrailing) {
-                Button { Task { await doScrap() } } label: { Image(systemName: "bookmark") }
+                Button { Task { await doScrap() } } label: {
+                    Image(systemName: scrapped == true ? "bookmark.fill" : "bookmark")
+                }
                 ShareLink(item: vm.url) { Image(systemName: "square.and.arrow.up") }
                 Menu {
                     Button { reloadAll() } label: { Label("새로고침", systemImage: "arrow.clockwise") }
@@ -173,7 +176,12 @@ struct PostView: View {
             if live == nil {
                 let page = LivePage(url: vm.url)
                 live = page
-                Task { await page.start() }
+                Task {
+                    await page.start()
+                    let s = await page.scrapState()
+                    scrapped = s
+                    if s == true { markScrap(true) }
+                }
             }
         }
         .onDisappear {
@@ -243,9 +251,21 @@ struct PostView: View {
         guard let live, !busy else { return }
         busy = true
         defer { busy = false }
-        let msg = await live.scrap()
-        controller.run("document.getElementById('scrapBtn').classList.add('on');")
-        show(msg ?? "스크랩했어요 🔖")
+        let r = await live.scrap()
+        scrapped = r.scrapped
+        markScrap(r.scrapped == true)
+        switch r.scrapped {
+        case .some(true): show("🔖 스크랩했어요")
+        case .some(false): show("스크랩을 취소했어요")
+        case .none: show(r.message ?? "스크랩 버튼을 눌렀어요 (결과는 보관함에서 확인해 주세요)")
+        }
+    }
+
+    private func markScrap(_ on: Bool) {
+        controller.run("""
+            var b = document.getElementById('scrapBtn');
+            if (b) { b.classList.toggle('on', \(on)); b.textContent = \(on) ? '🔖 스크랩됨' : '🔖 스크랩'; }
+        """)
     }
 
     private func sendComment(_ text: String, target: ComposeTarget) async -> Bool {

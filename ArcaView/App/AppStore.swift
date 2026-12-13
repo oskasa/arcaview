@@ -21,6 +21,19 @@ final class AppStore: ObservableObject {
     @Published var nickname: String?
     @Published var mainChannels: [ChannelLink] = []
 
+    /// 최근 검색어 (최대 15개)
+    @Published var recentSearches: [String] {
+        didSet { UserDefaults.standard.set(recentSearches, forKey: "recentSearches") }
+    }
+
+    func addRecentSearch(_ q: String) {
+        let t = q.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return }
+        var list = recentSearches.filter { $0 != t }
+        list.insert(t, at: 0)
+        recentSearches = Array(list.prefix(15))
+    }
+
     init() {
         let d = UserDefaults.standard
         if let data = d.data(forKey: "favorites"),
@@ -32,6 +45,7 @@ final class AppStore: ObservableObject {
         let fs = d.double(forKey: "fontSize")
         fontSize = fs == 0 ? 16 : fs
         showThumbnails = d.object(forKey: "showThumbnails") as? Bool ?? true
+        recentSearches = d.stringArray(forKey: "recentSearches") ?? []
     }
 
     func isFavorite(_ slug: String) -> Bool { favorites.contains { $0.slug == slug } }

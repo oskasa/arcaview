@@ -16,7 +16,7 @@ enum ArticleTemplate {
         <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
         <style>
         :root { color-scheme: light dark; --fg:#17171c; --sub:#8a8a94; --bg:#fff; --line:#e7e7ee; --accent:#7b6cf6; --card:#f2f2f7; --bar:#ececf3; }
-        @media (prefers-color-scheme: dark) { :root { --fg:#ececf2; --sub:#8f8f9a; --bg:#1f1f27; --line:#30303a; --card:#2a2a34; --bar:#3a3a48; } }
+        @media (prefers-color-scheme: dark) { :root { --fg:#ececf2; --sub:#8f8f9a; --bg:#000; --line:#26262c; --card:#1c1c22; --bar:#2c2c34; --accent:#978cff; } }
         html,body { margin:0; background:var(--bg); color:var(--fg); }
         body { font-family:-apple-system, system-ui, sans-serif; font-size:\(Int(fontSize))px; line-height:1.65;
                word-break:break-word; overflow-wrap:anywhere; -webkit-text-size-adjust:100%; padding-bottom:120px; }
@@ -47,7 +47,7 @@ enum ArticleTemplate {
 
         .votes { display:flex; justify-content:center; gap:34px; padding:26px 0 10px; }
         .vote { display:flex; flex-direction:column; align-items:center; gap:6px; }
-        .vbox { width:62px; height:62px; border:1.5px solid var(--bar); border-radius:14px; display:flex; align-items:center;
+        .vbox { width:62px; height:62px; border:1.5px solid var(--line); border-radius:18px; display:flex; align-items:center;
                 justify-content:center; font-size:26px; transition:transform .1s; }
         .vote:active .vbox { transform:scale(.92); }
         .vote.up .num { color:var(--accent); font-weight:700; }
@@ -57,10 +57,10 @@ enum ArticleTemplate {
                 display:flex; gap:6px; align-items:center; }
         .tool.on { color:var(--accent); border-color:var(--accent); }
 
-        .chead { background:var(--bar); padding:10px 16px; font-size:.95em; }
-        .chead b { font-weight:800; }
+        .chead { padding:22px 16px 10px; font-size:1em; font-weight:600; border-bottom:1px solid var(--line); }
+        .chead b { color:var(--accent); font-weight:800; }
         .comment { padding:12px 16px; border-bottom:1px solid var(--line); }
-        .comment.reply { padding-left:30px; background:color-mix(in srgb, var(--card) 45%, transparent); }
+        .comment.reply { margin-left:16px; padding-left:14px; border-left:2px solid var(--accent); }
         .cmeta { display:flex; align-items:center; gap:7px; font-size:.84em; }
         .cmeta .name { font-weight:600; }
         .cmeta .sp { flex:1; }

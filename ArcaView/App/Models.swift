@@ -37,6 +37,7 @@ struct ChannelCategory: Identifiable, Hashable {
 
 struct ChannelPage {
     var posts: [PostSummary]
+    var notices: [PostSummary]
     var channelName: String?
     var categories: [ChannelCategory]
 }
