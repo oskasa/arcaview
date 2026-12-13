@@ -94,6 +94,32 @@ struct PostView: View {
     }
 
     var body: some View {
+        sheets(lifecycle(chrome(content)))
+    }
+
+    private var commentMenuShown: Binding<Bool> {
+        Binding(get: { commentMenu != nil }, set: { if !$0 { commentMenu = nil } })
+    }
+
+    private var commentMenuTitle: String {
+        guard let m = commentMenu else { return "" }
+        return m.author + "님의 댓글"
+    }
+
+    @ViewBuilder
+    private func commentMenuButtons(_ m: CommentMenuTarget) -> some View {
+        Button("답글 쓰기") { compose = ComposeTarget(replyTo: m.id, author: m.author) }
+        if !m.text.isEmpty {
+            Button("댓글 복사") { UIPasteboard.general.string = m.text; show("댓글을 복사했어요 📋") }
+        }
+        Button("댓글 링크 복사") {
+            UIPasteboard.general.string = vm.url.absoluteString + "#c_" + m.id
+            show("링크를 복사했어요 🔗")
+        }
+        Button("신고", role: .destructive) { web = IdentifiedURL(Arca.url("/reports/submit/comment/" + m.id)) }
+    }
+
+    private var content: some View {
         ZStack {
             if let html = vm.html {
                 ArticleWebView(
@@ -122,6 +148,10 @@ struct PostView: View {
                 ProgressView()
             }
         }
+    }
+
+    private func chrome<V: View>(_ base: V) -> some View {
+        base
         .overlay(alignment: .bottomTrailing) {
             if vm.html != nil {
                 Button { compose = ComposeTarget(replyTo: nil, author: nil) } label: {
@@ -170,6 +200,10 @@ struct PostView: View {
                 }
             }
         }
+    }
+
+    private func lifecycle<V: View>(_ base: V) -> some View {
+        base
         .task {
             if vm.html == nil { await vm.load(fontSize: store.fontSize) }
         }
@@ -195,6 +229,10 @@ struct PostView: View {
                 vm.commentsHTML = nil
             }
         }
+    }
+
+    private func sheets<V: View>(_ base: V) -> some View {
+        base
         .fullScreenCover(item: $viewer) { ImageViewer(url: $0.url) }
         .sheet(item: $web, onDismiss: reloadAll) { WebSheet(url: $0.url, title: "아카라이브") }
         .sheet(item: $safari) { SafariView(url: $0.url).ignoresSafeArea() }
@@ -205,19 +243,9 @@ struct PostView: View {
             }
             .presentationDetents([.medium, .large])
         }
-        .confirmationDialog(commentMenu.map { "\($0.author)님의 댓글" } ?? "",
-                            isPresented: Binding(get: { commentMenu != nil }, set: { if !$0 { commentMenu = nil } }),
-                            titleVisibility: .visible,
-                            presenting: commentMenu) { m in
-            Button("답글 쓰기") { compose = ComposeTarget(replyTo: m.id, author: m.author) }
-            if !m.text.isEmpty {
-                Button("댓글 복사") { UIPasteboard.general.string = m.text; show("댓글을 복사했어요 📋") }
-            }
-            Button("댓글 링크 복사") {
-                UIPasteboard.general.string = vm.url.absoluteString + "#c_" + m.id
-                show("링크를 복사했어요 🔗")
-            }
-            Button("신고", role: .destructive) { web = IdentifiedURL(Arca.url("/reports/submit/comment/\(m.id)")) }
+        .confirmationDialog(commentMenuTitle, isPresented: commentMenuShown,
+                            titleVisibility: .visible, presenting: commentMenu) { m in
+            commentMenuButtons(m)
         }
         .sheet(item: $vm.challenge, onDismiss: reloadAll) {
             WebSheet(url: $0.url, title: "인증하고 닫아주세요")

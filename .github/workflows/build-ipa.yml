@@ -32,7 +32,8 @@ jobs:
           grep -E "error:|BUILD" xcodebuild.log | sort -u | head -40 || true
           # 에러를 Actions 요약 화면(annotation)에도 띄워요
           grep -E "^/.*error:" xcodebuild.log | sort -u | head -20 | sed -E 's#^.*/(ArcaView/[^:]+):([0-9]+):([0-9]+): error: (.*)$#::error file=\1,line=\2,col=\3::\4#' || true
-          test -d build/Build/Products/Release-iphoneos/ArcaView.app
+          grep -q "BUILD SUCCEEDED" xcodebuild.log
+          test -f build/Build/Products/Release-iphoneos/ArcaView.app/ArcaView
 
       - name: Package IPA
         run: |
